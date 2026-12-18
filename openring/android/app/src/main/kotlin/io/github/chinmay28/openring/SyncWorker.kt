@@ -43,7 +43,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
                 .onFailure { Log.w(TAG, "no foreground service for this sync", it) }
             if (!host.awaitRelay()) return Result.retry()
             when (val outcome = SyncRunner(client).run(SYNC_TIMEOUT_MS)) {
-                is SyncRunner.Outcome.Succeeded -> Result.success()
+                is SyncRunner.Outcome.Succeeded -> {
+                    // The sync brought the ring's battery with its events.
+                    runCatching { BatteryNotifier.report(applicationContext, RingStatus.parse(client.ring().orThrow().body).batteryPercent) }
+                        .onFailure { Log.w(TAG, "battery reading after sync", it) }
+                    Result.success()
+                }
                 is SyncRunner.Outcome.Failed -> {
                     Log.w(TAG, "background sync failed: ${outcome.reason}")
                     Result.retry()

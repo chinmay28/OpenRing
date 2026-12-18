@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
         EngineHost.get(this).whenReady(onReady = { ep ->
             background(io, { RingStatus.parse(EngineClient(ep).ring().orThrow().body) }) { r ->
                 r.onSuccess { ring ->
+                    if (ring.isSetUp) BatteryNotifier.report(this, ring.batteryPercent)
                     if (!ring.isSetUp) {
                         startActivity(Intent(this, SetupActivity::class.java))
                         finish()
