@@ -71,6 +71,31 @@ export interface NightList {
   available: Available;
 }
 
+/** `GET /api/events` (`engine/src/events.rs`). */
+export interface EventKind {
+  tag: number;
+  name: string;
+  count: number;
+  /** When the newest one happened; null when the ring's clock can't date it. */
+  latest_unix: number | null;
+}
+
+export interface EventEntry {
+  tag: number;
+  name: string;
+  unix: number | null;
+  /** The decoder's fields. */
+  data: unknown;
+}
+
+export interface EventLog {
+  total: number;
+  /** The most frequent first. */
+  kinds: EventKind[];
+  /** The newest (up to 100), newest first. */
+  recent: EventEntry[];
+}
+
 export interface Health { version: string; upstream_rev: string; api_level: number }
 
 export type JobState = 'idle' | 'running' | 'succeeded' | 'failed';
@@ -137,7 +162,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 2;
+export const API_LEVEL = 3;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -152,6 +177,7 @@ export interface Api {
   startSync(): Promise<SyncStatus>;
   nights(): Promise<NightList>;
   night(id: number): Promise<Night>;
+  events(): Promise<EventLog>;
   homeapi(): Promise<HomeApiStatus>;
   setHomeapi(config: HomeApiConfig): Promise<{ version: string }>;
   clearHomeapi(): Promise<void>;
@@ -190,6 +216,7 @@ export function httpApi(
     startSync: () => call('POST', '/api/ring/sync'),
     nights: () => call('GET', '/api/nights'),
     night: (id) => call('GET', `/api/nights/${id}`),
+    events: () => call('GET', '/api/events'),
     homeapi: () => call('GET', '/api/homeapi'),
     setHomeapi: (config) => call('PUT', '/api/homeapi', config),
     clearHomeapi: () => call('DELETE', '/api/homeapi'),

@@ -191,20 +191,25 @@ struct Dated {
     value: Value,
 }
 
+/// The ring's clock over `rows` (in capture order, as oura-store returns them).
+pub fn ring_clock(rows: &[EventRow]) -> Clock {
+    Clock::build(rows.iter().map(|(ds, tag, json, captured)| ClockRow {
+        ds: *ds,
+        tag: *tag,
+        unix: if *tag == TAG_TIME_SYNC || *tag == TAG_RTC {
+            serde_json::from_str::<Value>(json)
+                .ok()
+                .and_then(|v| v.get("unix_time")?.as_i64())
+        } else {
+            None
+        },
+        captured: *captured,
+    }))
+}
+
 impl Timeline {
     pub fn build(rows: &[EventRow]) -> Timeline {
-        let clock = Clock::build(rows.iter().map(|(ds, tag, json, captured)| ClockRow {
-            ds: *ds,
-            tag: *tag,
-            unix: if *tag == TAG_TIME_SYNC || *tag == TAG_RTC {
-                serde_json::from_str::<Value>(json)
-                    .ok()
-                    .and_then(|v| v.get("unix_time")?.as_i64())
-            } else {
-                None
-            },
-            captured: *captured,
-        }));
+        let clock = ring_clock(rows);
 
         let wanted = [
             TAG_TEMP,

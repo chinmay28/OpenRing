@@ -35,7 +35,7 @@ fn app() -> App {
     )
     .with_quiet(Duration::from_millis(20))
     .with_live_limits(openring_engine::live::Limits {
-        segment: Duration::from_millis(100),
+        check: Duration::from_millis(20),
         cap: Duration::from_secs(30),
     });
     App {
@@ -194,6 +194,14 @@ async fn nights_list_and_detail() {
             "available": { "stages": "pending", "hr": false, "hrv": false, "temperature": false, "spo2": false }
         })
     );
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/events", None).await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::OK,
+            json!({ "total": 0, "kinds": [], "recent": [] })
+        )
+    );
     for path in ["/api/nights/1764630000", "/api/nights/yesterday"] {
         let (status, body) = call(&app, As::Page, Method::GET, path, None).await;
         assert_eq!(
@@ -330,7 +338,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 2);
+    assert_eq!(body["api_level"], 3);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -515,6 +523,28 @@ async fn a_sync_through_the_api_fills_in_the_ring() {
     );
     assert_eq!(ring["link"]["kind"], "relay");
     assert_eq!(ring["link"]["shell"], true);
+
+    // The events behind that total, for the page that lists them.
+    let (status, log) = call(&app, As::Page, Method::GET, "/api/events", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut keys: Vec<_> = log.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["kinds", "recent", "total"]);
+    let decoded = ring["events"]["decoded"].as_u64().unwrap();
+    assert_eq!(log["total"].as_u64().unwrap(), decoded);
+    let counted: u64 = log["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["count"].as_u64().unwrap())
+        .sum();
+    assert_eq!(counted, decoded);
+    assert_eq!(log["recent"].as_array().unwrap().len() as u64, decoded);
+    for e in log["recent"].as_array().unwrap() {
+        let mut keys: Vec<_> = e.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["data", "name", "tag", "unix"]);
+    }
 }
 
 #[tokio::test]

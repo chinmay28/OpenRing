@@ -111,7 +111,7 @@ impl Engine {
         self.configure(|i| i.quiet = Some(quiet))
     }
 
-    /// Live streams' segment and cap (tests use short ones).
+    /// How often live streams check whether to stop, and their cap (tests use short ones).
     pub fn with_live_limits(self, limits: Limits) -> Engine {
         self.configure(|i| i.live_limits = limits)
     }
@@ -165,6 +165,15 @@ impl Engine {
     pub async fn nights(&self) -> Result<Arc<Timeline>, String> {
         let inner = self.inner.clone();
         tokio::task::spawn_blocking(move || inner.analysis.timeline(&inner.data.db_path()))
+            .await
+            .map_err(|e| format!("analysis thread: {e}"))?
+    }
+
+    /// The ring's events: counts by kind and the newest, recomputed only when
+    /// the database has changed.
+    pub async fn events(&self) -> Result<Arc<crate::events::EventLog>, String> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || inner.analysis.events(&inner.data.db_path()))
             .await
             .map_err(|e| format!("analysis thread: {e}"))?
     }
@@ -388,7 +397,7 @@ async fn live_once(inner: Arc<Inner>, session: Session) {
     };
     match client.authenticate(&key).await {
         Ok(_) => {
-            // A sync asked for while streaming takes the ring at the next segment.
+            // A sync asked for while streaming stops it within one check.
             let no_sync = || inner.jobs.status().state != JobState::Running;
             live::stream(&client, &session, inner.live_limits, no_sync).await;
         }

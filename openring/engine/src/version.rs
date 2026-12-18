@@ -18,4 +18,5 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 
 /// Bumped whenever the API gains something a client may send or rely on.
 /// 2: nights (`/api/nights`), live heart rate (`/api/live/hr`), the web client.
-pub const API_LEVEL: u32 = 2;
+/// 3: the event log (`/api/events`).
+pub const API_LEVEL: u32 = 3;

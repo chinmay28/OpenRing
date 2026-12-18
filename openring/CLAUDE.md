@@ -22,6 +22,34 @@ the rest of the repository is upstream's. Design: `DESIGN.md`.
 - `openring/Cargo.toml` is a separate workspace with path dependencies on
   `../crates/*`, so a merge never conflicts on a workspace or lock file.
 
+## Upgrades are never disruptive
+
+Installing a new version over an old one must keep everything working:
+the ring stays paired, its key and data stay, and nothing asks to be set up
+again. Every change has to hold to that:
+
+- **Same identity.** `applicationId` never changes, and releases are signed
+  with the same key, or Android refuses the update (or the owner must
+  uninstall, losing the data). `versionCode` is the commit count, so it only
+  rises: never rebase or squash shipped history.
+- **The data directory is kept as it is.** `openring.sqlite`, `ring.json`,
+  `ring.key` and the `homeapi*.json` files are never deleted, moved or
+  rewritten in a way an older file can't be read back. A new field in a
+  file gets `#[serde(default)]`; a renamed or removed one is still accepted.
+  The database's schema is oura-store's (migrations, append-only); our own
+  SQL against it must work on every schema a shipped build wrote.
+- **No new step for an existing install.** A feature that needs setup is
+  off until the owner sets it up; a new requirement (a permission, a key
+  format) is met for existing installs by the upgrade itself, not by sending
+  them back to the first screen.
+- **Background work survives.** `SyncWorker`'s unique work name and its
+  `KEEP` policy stay, so an update neither drops nor doubles the schedule.
+- **The engine and the shell may meet across versions only within one
+  APK**, but the engine's data must be readable by the next engine, and a
+  phone that was mid-sync when it updated just resumes from the cursor.
+- Test it: a change to a stored file or to setup comes with a test that
+  reads what the previous version wrote.
+
 ## Every commit is signed off
 
 `git commit -s`, with the trailer matching the author exactly
@@ -75,8 +103,9 @@ place they are composed (both binaries build exactly that).
 | `launcher` | flags, `OPENRING_ENGINE_SECRET`, the `OPENRING_ENGINE_READY {…}` line, exit on stdin EOF |
 | `clock` | the ring's clock: ring-time deciseconds to unix time, from upstream's `epoch_time.py`; rows in capture order |
 | `nights` | `Timeline::build(rows)`: nights (summary, stages, series), undated nights, what is available |
-| `analysis` | the timeline, cached until oura-store's tables change |
-| `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync |
+| `events` | `EventLog::build(rows, keep)`: counts by kind and the newest events, dated; the phone's clock anchors left out |
+| `analysis` | the timeline and the event log, cached until oura-store's tables change |
+| `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync. One run of upstream's `live_heart_rate`, stopped from outside: never in short pieces, which reset the sensor before it finds a pulse |
 | `web` | the embedded `web/dist`, SPA fallback; unknown `/api`/`/_` paths stay JSON 404s |
 | `homeapi` | the copy to HomeAPI: config, entries, change-only `push`, `restore`; `Remote` is the HTTP seam |
 | `fake` | a scripted ring behind a scripted shell, built from oura-link's captured packets |

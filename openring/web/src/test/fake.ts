@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Api, Beat, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Api, Beat, EventLog, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -63,7 +63,8 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 2;
+  apiLevel = 3;
+  log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
   homeSet: HomeApiConfig[] = [];
@@ -82,6 +83,7 @@ export class FakeApi implements Api {
     if (!s) throw new ApiError(404, 'no such night');
     return this.details.get(id) ?? night(s);
   }
+  async events() { this.calls.push('events'); return this.log; }
   async homeapi() { this.calls.push('homeapi'); return this.home; }
   async setHomeapi(c: HomeApiConfig) {
     this.homeSet.push(c);

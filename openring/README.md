@@ -50,6 +50,7 @@ a desktop browser. API:
 | `GET /api/ring` | device, battery, event totals, link and sync state |
 | `POST /api/ring/sync`, `GET /api/ring/sync` | start a sync (202, 409 while running); its status |
 | `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
+| `GET /api/events` | the ring's events: counts by kind and the newest 100 |
 | `GET /api/live/hr` | live heart rate (server-sent events) |
 | `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
 | `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |

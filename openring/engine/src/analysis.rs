@@ -1,4 +1,4 @@
-//! The nights, computed from the database once per change.
+//! The nights and the event log, computed from the database once per change.
 //!
 //! [`Timeline::build`] reads every event, which is cheap next to a sync but
 //! not next to a page load; this keeps the last result and rebuilds only when
@@ -10,34 +10,54 @@ use std::sync::{Arc, Mutex};
 
 use oura_store::Store;
 
+use crate::events::{EventLog, RECENT};
 use crate::nights::Timeline;
 
 #[derive(Default)]
 pub struct Analysis {
-    last: Mutex<Option<(String, Arc<Timeline>)>>,
+    last: Mutex<Option<(String, Arc<Analyzed>)>>,
+}
+
+/// Everything computed from one state of the database.
+#[derive(Default)]
+pub struct Analyzed {
+    pub timeline: Arc<Timeline>,
+    pub events: Arc<EventLog>,
 }
 
 impl Analysis {
     /// The nights in the database at `db`; empty when there is none yet.
     /// Blocking: call it off the async runtime.
     pub fn timeline(&self, db: &Path) -> Result<Arc<Timeline>, String> {
+        Ok(self.analyzed(db)?.timeline.clone())
+    }
+
+    /// The event log of the database at `db`. Blocking, as [`Self::timeline`].
+    pub fn events(&self, db: &Path) -> Result<Arc<EventLog>, String> {
+        Ok(self.analyzed(db)?.events.clone())
+    }
+
+    fn analyzed(&self, db: &Path) -> Result<Arc<Analyzed>, String> {
         if !db.exists() {
             return Ok(Arc::default());
         }
         let print = fingerprint(db).ok();
-        if let (Some(p), Some((last_print, t))) = (&print, &*self.last.lock().unwrap()) {
+        if let (Some(p), Some((last_print, a))) = (&print, &*self.last.lock().unwrap()) {
             if p == last_print {
-                return Ok(t.clone());
+                return Ok(a.clone());
             }
         }
         let rows = Store::open_read_only(db)
             .and_then(|s| s.decoded_events())
             .map_err(|e| e.to_string())?;
-        let timeline = Arc::new(Timeline::build(&rows));
+        let analyzed = Arc::new(Analyzed {
+            timeline: Arc::new(Timeline::build(&rows)),
+            events: Arc::new(EventLog::build(&rows, RECENT)),
+        });
         // Only a database we could fingerprint is cached; anything else (an
         // older schema) is rebuilt every time rather than served stale.
-        *self.last.lock().unwrap() = print.map(|p| (p, timeline.clone()));
-        Ok(timeline)
+        *self.last.lock().unwrap() = print.map(|p| (p, analyzed.clone()));
+        Ok(analyzed)
     }
 }
 

@@ -251,9 +251,20 @@ async fn a_sync_is_copied_and_a_new_install_restores_the_ring() {
         .iter()
         .all(|a| a == "Basic bWU6c2VjcmV0"));
 
-    // Nothing changed: a push writes nothing.
+    // Nothing changed: a push writes nothing. The sync's own push may still
+    // be finishing (409 while it runs), so this one waits its turn.
+    let mut answer = (StatusCode::CONFLICT, json!(null));
+    for _ in 0..200 {
+        let writes = *home.writes.lock().unwrap();
+        answer = call(&app, Method::POST, "/api/homeapi/push", None).await;
+        if answer.0 != StatusCode::CONFLICT {
+            assert_eq!(*home.writes.lock().unwrap(), writes);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let writes = *home.writes.lock().unwrap();
-    let (status, report) = call(&app, Method::POST, "/api/homeapi/push", None).await;
+    let (status, report) = answer;
     assert_eq!(
         (status, report),
         (StatusCode::OK, json!({ "written": 0, "unchanged": 2 }))

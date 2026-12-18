@@ -5,6 +5,12 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Live heart rate: one continuous stream. It used to restart every 10 s,
+  each time setting the ring's sensor back to automatic before a real one
+  could find a pulse, so the page waited for beats forever (seen on a Ring 4).
+- Events: the Ring page's event count opens a list of the ring's events,
+  counts by kind and the newest 100, each with its fields (`/api/events`,
+  API level 3).
 - The web client (`web/`): Night (hypnogram, heart rate, HRV, temperature,
   SpO2), Trends, Live heart rate, Ring and Settings, embedded in the engine
   and shown in the app's WebView. `openring serve` prints a login link for a
