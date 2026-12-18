@@ -28,9 +28,22 @@
     <string name="setup_restore">Restore</string>
     <string name="setup_restored">Restored the ring and its key.</string>
     <string name="setup_restored_no_key">Restored the ring. Its key wasn’t copied: pair it or import its key.</string>
+    <string name="setup_server_title">Or · Use a server</string>
+    <string name="setup_server_body">If the ring syncs to a computer running `openring serve`, show its pages here instead: nothing runs on this phone. The token is what `openring token` prints on that computer.</string>
+    <string name="setup_server_hint">192.168.1.20 or http://pi.local:8788</string>
+    <string name="setup_server_token_hint">Token</string>
+    <string name="setup_server_connect">Connect</string>
+    <string name="setup_server_checking">Checking the server…</string>
+    <string name="setup_server_bad_address">That isn’t an address: a host name or IP, with a port if it isn’t 8788.</string>
+    <string name="setup_server_wrong_token">The server refused that token. Run `openring token` on it to see the right one.</string>
+    <string name="setup_server_unreachable">Couldn’t reach the server: %1$s</string>
 
     <!-- The main screen: the web client -->
     <string name="engine_starting">Starting…</string>
+    <string name="server_connecting">Connecting to %1$s…</string>
+    <string name="server_failed">Couldn’t reach the server at %1$s: %2$s</string>
+    <string name="use_phone">Use this phone instead</string>
+    <string name="download_started">Downloading %1$s</string>
     <string name="version">%1$s · open_oura %2$s</string>
 
     <!-- Background sync -->

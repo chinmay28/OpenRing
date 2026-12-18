@@ -22,6 +22,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import io.github.chinmay28.openring.core.EngineClient
+import io.github.chinmay28.openring.core.AppMode
+import io.github.chinmay28.openring.core.Origin
+import io.github.chinmay28.openring.core.ServerCheck
 import io.github.chinmay28.openring.core.Ring
 import org.json.JSONObject
 import java.util.regex.Pattern
@@ -32,6 +35,8 @@ import java.util.regex.Pattern
  * background later), then give it a key — pair a factory-reset ring, or
  * import the key file `oura pair` wrote; or restore both from a HomeAPI
  * copy an earlier install made. Done once the engine has both.
+ * Or no ring on the phone at all: connect to a server (`openring serve`)
+ * and show its pages ([AppMode.Server]).
  */
 class SetupActivity : ComponentActivity() {
     private val io = Screens.io()
@@ -74,6 +79,8 @@ class SetupActivity : ComponentActivity() {
         pair.setOnClickListener { pairRing() }
         importKey.setOnClickListener { keyFile.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.restore).setOnClickListener { restore() }
+        findViewById<Button>(R.id.connect).setOnClickListener { connect() }
+        ModeStore.read(this).address?.let { findViewById<EditText>(R.id.server_address).setText(it) }
         done.setOnClickListener {
             startActivity(Intent(this, MainActivity::class.java))
             finish()
@@ -171,6 +178,30 @@ class SetupActivity : ComponentActivity() {
                 say(getString(if (keyRestored) R.string.setup_restored else R.string.setup_restored_no_key))
                 refresh()
             }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    /** Check the server and its token, then run on it: nothing is saved until it answers. */
+    private fun connect() {
+        val origin = Origin.parse(findViewById<EditText>(R.id.server_address).text.toString())
+            ?: return say(getString(R.string.setup_server_bad_address), error = true)
+        val token = findViewById<EditText>(R.id.server_token).text.toString().trim()
+        if (token.isEmpty()) return
+        say(getString(R.string.setup_server_checking))
+        background(io, { ServerCheck.check(origin, token) }) { r ->
+            when (val result = r.getOrElse { ServerCheck.Result.Unreachable(it.message ?: "") }) {
+                ServerCheck.Result.Connected -> {
+                    ModeStore.useServer(this, origin, token)
+                    EngineHost.get(this).stop()
+                    startActivity(
+                        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    )
+                    finish()
+                }
+                ServerCheck.Result.WrongToken -> say(getString(R.string.setup_server_wrong_token), error = true)
+                is ServerCheck.Result.Unreachable ->
+                    say(getString(R.string.setup_server_unreachable, result.reason), error = true)
+            }
         }
     }
 

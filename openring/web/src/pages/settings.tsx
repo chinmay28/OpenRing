@@ -2,6 +2,7 @@ import { API_LEVEL } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { DataCard } from './data.tsx';
 import { HomeApiCard } from './homeapi.tsx';
+import { ModeCard } from './mode.tsx';
 
 /** Where the source is: AGPL §13 asks a network service to offer it. */
 export const SOURCE_URL = 'https://github.com/chinmay28/OpenRing';
@@ -27,6 +28,7 @@ export function SettingsPage() {
           </>
         )}
       </div>
+      <ModeCard />
       <HomeApiCard />
       <div className="card">
         <h2><span>Licence</span></h2>

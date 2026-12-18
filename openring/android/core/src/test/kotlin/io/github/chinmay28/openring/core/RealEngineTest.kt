@@ -53,6 +53,18 @@ class RealEngineTest {
         dataDir.deleteRecursively()
     }
 
+    /** `openring serve` takes the app with the same `/_login` as the phone's engine. */
+    @Test
+    fun theServerCheckSpeaksTheEnginesLogin() {
+        assumeTrue("no host engine at $binary (cargo build in ../engine)", binary.canExecute())
+        val secret = Endpoint.newSecret()
+        val cmd = EngineCommand(binary.path, dataDir.path, "UTC")
+        val proc = EngineProcess.start(cmd.argv(), cmd.environment(secret)).also { engine = it }
+        val origin = Origin("http", "127.0.0.1", proc.ready.port)
+        assertEquals(ServerCheck.Result.Connected, ServerCheck.check(origin, secret))
+        assertEquals(ServerCheck.Result.WrongToken, ServerCheck.check(origin, "not-the-token"))
+    }
+
     @Test
     fun theShellRelaysASync() {
         assumeTrue("no host engine at $binary (cargo build in ../engine)", binary.canExecute())

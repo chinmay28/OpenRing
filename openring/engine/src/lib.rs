@@ -13,7 +13,7 @@
 //! - [`clock`], [`nights`], [`events`], [`analysis`]: the ring's events as dated nights and a log
 //! - [`live`]: live heart rate, one stream shared by every listener
 //! - [`engine`]: all of it composed; [`api`] and [`gate`]: HTTP over it; [`web`]: the client
-//! - [`launcher`]: the contract with the process that starts the engine
+//! - [`launcher`]: the contract with the process that starts the engine; [`token`]: the desktop server's
 
 pub mod analysis;
 pub mod api;
@@ -34,5 +34,6 @@ pub mod pair;
 pub mod relay;
 pub mod seal;
 pub mod sync;
+pub mod token;
 pub mod version;
 pub mod web;

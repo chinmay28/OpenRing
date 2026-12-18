@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Export } from '../api.ts';
 import { useApi } from '../app.tsx';
-import { native } from '../native.ts';
+import { phoneShell } from '../native.ts';
 
 /** `73.7 kB`, `2.1 MB`. */
 export function size(bytes: number): string {
@@ -10,9 +10,12 @@ export function size(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-/** Where a copy goes: the share sheet in the app, a download in a browser. */
+/**
+ * Where a copy goes: the share sheet in the app, a download in a browser
+ * (and on a server, whose files the phone doesn't have: the app downloads it).
+ */
 export function deliver(e: Export): 'shared' | 'downloaded' {
-  const n = native();
+  const n = phoneShell();
   if (n?.shareExport) {
     n.shareExport(e.name);
     return 'shared';

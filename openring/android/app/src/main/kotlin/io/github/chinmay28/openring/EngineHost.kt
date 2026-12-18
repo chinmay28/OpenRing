@@ -77,6 +77,11 @@ class EngineHost private constructor(private val app: Context) {
         }
     }
 
+    /** Stop the engine, if one runs (the app moved to a server); the next use starts one again. */
+    fun stop() {
+        worker.execute { stopLocked() }
+    }
+
     private fun ensureRunning(): Endpoint {
         val current = endpoint
         if (current != null && process?.isAlive == true) return current

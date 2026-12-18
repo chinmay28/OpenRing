@@ -14,6 +14,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import io.github.chinmay28.openring.core.AppMode
 import io.github.chinmay28.openring.core.SyncRunner
 import io.github.chinmay28.openring.core.SyncSchedule
 import java.util.concurrent.TimeUnit
@@ -28,6 +29,8 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
     override fun doWork(): Result {
+        // On a server the phone keeps no ring of its own: nothing to sync.
+        if (ModeStore.mode(applicationContext) is AppMode.Server) return Result.success()
         val host = EngineHost.get(applicationContext)
         return try {
             val client = host.client()

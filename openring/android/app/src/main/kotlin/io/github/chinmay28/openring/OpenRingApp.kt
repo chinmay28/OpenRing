@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import io.github.chinmay28.openring.core.AppMode
 
 class OpenRingApp : Application() {
     override fun onCreate() {
@@ -16,7 +17,9 @@ class OpenRingApp : Application() {
         ContextCompat.registerReceiver(
             this,
             object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) = EngineHost.get(context).restart()
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (ModeStore.mode(context) is AppMode.Phone) EngineHost.get(context).restart()
+                }
             },
             IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,

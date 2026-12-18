@@ -1,7 +1,12 @@
 package io.github.chinmay28.openring
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.webkit.URLUtil
+import android.widget.Toast
 import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.View
@@ -18,6 +23,7 @@ import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
+import io.github.chinmay28.openring.core.AppMode
 import io.github.chinmay28.openring.core.Endpoint
 import io.github.chinmay28.openring.core.EngineClient
 import io.github.chinmay28.openring.core.Exports
@@ -27,6 +33,8 @@ import io.github.chinmay28.openring.core.Pages
  * The app's screens: the web client the engine serves, in a WebView that
  * carries the engine's cookie and shows nothing but the engine's pages
  * ([Pages]). Without a ring and key it hands over to the first screen.
+ * On a server ([AppMode.Server]) it shows the server's own pages instead,
+ * locked to its origin, and no engine runs on the phone.
  * The page reaches the shell through [Bridge], only for what a page cannot
  * do itself.
  */
@@ -36,9 +44,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var panel: View
     private lateinit var status: TextView
     private lateinit var retry: Button
+    private lateinit var usePhone: Button
 
     /** The engine the page was loaded from; a restarted engine has a new port and secret. */
     private var loaded: Endpoint? = null
+
+    /** The server the page was loaded from, when the app runs on one. */
+    private var server: AppMode.Server? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +61,8 @@ class MainActivity : ComponentActivity() {
         status = findViewById(R.id.status)
         retry = findViewById(R.id.retry)
         retry.setOnClickListener { start() }
+        usePhone = findViewById(R.id.use_phone)
+        usePhone.setOnClickListener { toPhone() }
 
         web.settings.apply {
             javaScriptEnabled = true
@@ -58,6 +72,9 @@ class MainActivity : ComponentActivity() {
         }
         web.webViewClient = Client()
         web.addJavascriptInterface(Bridge(), BRIDGE)
+        // The engine's exports go through the share sheet; a server's are
+        // downloads, carrying the page's cookie.
+        web.setDownloadListener { url, _, disposition, mime, _ -> download(url, disposition, mime) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (web.canGoBack()) {
@@ -82,8 +99,28 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** Make sure an engine runs and the page is its; send a ring-less install to the first screen. */
+    /** Show the pages of wherever the app runs now. */
     private fun start() {
+        when (val mode = ModeStore.mode(this)) {
+            is AppMode.Server -> startServer(mode)
+            AppMode.Phone -> startPhone()
+        }
+    }
+
+    /** A server's pages: its login sets the page's cookie. Nothing runs on the phone. */
+    private fun startServer(mode: AppMode.Server) {
+        loaded = null
+        EngineHost.get(this).stop()
+        if (mode == server) return
+        busy(getString(R.string.server_connecting, mode.origin.base))
+        server = mode
+        web.clearHistory()
+        web.loadUrl(mode.origin.loginUrl(mode.token))
+    }
+
+    /** Make sure an engine runs and the page is its; send a ring-less install to the first screen. */
+    private fun startPhone() {
+        server = null
         if (loaded == null) busy(getString(R.string.engine_starting))
         EngineHost.get(this).whenReady(onReady = { ep ->
             background(io, { RingStatus.parse(EngineClient(ep).ring().orThrow().body) }) { r ->
@@ -99,6 +136,46 @@ class MainActivity : ComponentActivity() {
         }, onError = ::failed)
     }
 
+    /** Whether [url] is a page of wherever the app runs now. */
+    private fun isOurs(url: String?): Boolean {
+        server?.let { return it.origin.contains(url) }
+        return loaded?.let { Pages.isEngine(url, it) } ?: false
+    }
+
+    /** Back to the phone: its engine, its ring (or the first screen, without one). */
+    private fun toPhone() {
+        ModeStore.setOnServer(this, false)
+        server = null
+        loaded = null
+        start()
+    }
+
+    /** To the saved server. */
+    private fun toServer() {
+        ModeStore.setOnServer(this, true)
+        start()
+    }
+
+    private fun download(url: String, disposition: String?, mime: String?) {
+        val on = server ?: return
+        if (!on.origin.contains(url)) return
+        val name = URLUtil.guessFileName(url, disposition, mime)
+        val request = DownloadManager.Request(url.toUri())
+            .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
+            .setMimeType(mime)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .apply {
+                // Downloads/ needs no permission from Android 10; before, the app's own folder.
+                if (Build.VERSION.SDK_INT >= 29) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                } else {
+                    setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, name)
+                }
+            }
+        getSystemService(DownloadManager::class.java)?.enqueue(request)
+        Toast.makeText(this, getString(R.string.download_started, name), Toast.LENGTH_SHORT).show()
+    }
+
     private fun load(ep: Endpoint) {
         val cookies = CookieManager.getInstance()
         cookies.setCookie(ep.baseUrl, ep.cookie)
@@ -112,25 +189,33 @@ class MainActivity : ComponentActivity() {
         panel.visibility = View.VISIBLE
         findViewById<ProgressBar>(R.id.progress).visibility = View.VISIBLE
         retry.visibility = View.GONE
+        usePhone.visibility = View.GONE
         status.text = message
         status.setTextColor(getColor(R.color.openring_muted))
     }
 
     private fun failed(t: Throwable) {
+        val on = server
         loaded = null
+        server = null
         web.visibility = View.INVISIBLE
         panel.visibility = View.VISIBLE
         findViewById<ProgressBar>(R.id.progress).visibility = View.GONE
         retry.visibility = View.VISIBLE
-        status.text = getString(R.string.engine_failed, t.message ?: t.javaClass.simpleName)
+        usePhone.visibility = if (on != null) View.VISIBLE else View.GONE
+        val reason = t.message ?: t.javaClass.simpleName
+        status.text = if (on != null) {
+            getString(R.string.server_failed, on.origin.base, reason)
+        } else {
+            getString(R.string.engine_failed, reason)
+        }
         status.setTextColor(getColor(R.color.openring_danger))
     }
 
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
-            val engine = loaded ?: return true
-            if (Pages.isEngine(url, engine)) return false
+            if (isOurs(url)) return false
             if (Pages.opensInBrowser(url)) {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
             }
@@ -138,14 +223,14 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (loaded != null && Pages.isEngine(url, loaded!!)) {
+            if (isOurs(url)) {
                 web.visibility = View.VISIBLE
                 panel.visibility = View.GONE
             }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            // The engine went away under the page: start (or find) one again.
+            // The engine (or the server) went away under the page: start (or find) one again.
             if (request.isForMainFrame) failed(IllegalStateException(error.description.toString()))
         }
     }
@@ -153,12 +238,25 @@ class MainActivity : ComponentActivity() {
     /**
      * `window.OpenRingNative` in the page. Calls arrive on a WebView thread;
      * each is moved to the main thread and answered only while the WebView
-     * shows one of the engine's pages.
+     * shows one of the engine's pages, or the server's when on one.
      */
     private inner class Bridge {
         private fun onPage(action: () -> Unit) = runOnUiThread {
-            val engine = loaded
-            if (engine != null && Pages.isEngine(web.url, engine)) action()
+            if (isOurs(web.url)) action()
+        }
+
+        /** Where the app runs: "phone" or "server". Synchronous, and only that. */
+        @JavascriptInterface
+        fun appMode(): String = if (ModeStore.mode(this@MainActivity) is AppMode.Server) "server" else "phone"
+
+        /** Switch between the phone and the server; with no server saved, ask for one. */
+        @JavascriptInterface
+        fun switchMode() = onPage {
+            when (ModeStore.read(this@MainActivity).switch) {
+                AppMode.Switch.ToPhone -> toPhone()
+                AppMode.Switch.ToServer -> toServer()
+                AppMode.Switch.AskForServer -> startActivity(Intent(this@MainActivity, SetupActivity::class.java))
+            }
         }
 
         /** Set the ring up again: another ring, or a new key. */
