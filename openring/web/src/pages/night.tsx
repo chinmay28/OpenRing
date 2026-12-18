@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { Night, NightList, Stages } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
+import { SCORES_NOTE, ScoreCard } from '../components/scores.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
 import { clock, duration, nightTitle, num, percent, signed, versus } from '../format.ts';
 import { temp, tempDelta, tempLabel } from '../units.ts';
@@ -73,6 +74,7 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
         <div className="sub">{n.total_sleep_s != null ? 'asleep' : 'in bed'} · {clock(n.start_unix)} – {clock(n.end_unix)}</div>
         {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} />}
       </div>
+      <Scores night={n} />
       {n.stages && <StageDetails stages={n.stages} />}
       <Tiles night={n} />
       {(n.series.hr.points.length > 0 || n.series.hrv.points.length > 0) && (
@@ -95,12 +97,20 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
       )}
-      <p className="note">
-        Sleep and readiness scores aren't shown yet: open_oura computes them only in its research
-        tools, calibrated to each person's Oura export. They will appear here once its Rust
-        crates port them.
-      </p>
+      {(n.scores.sleep || n.scores.readiness) && <p className="note">{SCORES_NOTE}</p>}
     </>
+  );
+}
+
+function Scores(props: { night: Night }) {
+  const { sleep, readiness } = props.night.scores;
+  if (!sleep && !readiness) return null;
+  return (
+    <div className="scores">
+      {readiness && <ScoreCard title="Readiness" score={readiness} />}
+      {sleep && <ScoreCard title="Sleep" score={sleep}
+        {...(props.night.stages?.source === 'estimated' ? { note: 'From estimated stages.' } : {})} />}
+    </div>
   );
 }
 

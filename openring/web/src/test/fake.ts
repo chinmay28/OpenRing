@@ -12,6 +12,7 @@ export function summary(i: number, over: Partial<Summary> = {}): Summary {
     id: start, start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
     total_sleep_s: 7 * 3600 + 30 * 60, efficiency: 0.94,
     stages_source: 'ring', deep_s: 5400, light_s: 13_500, rem_s: 7 * 3600 + 30 * 60 - 5400 - 13_500, awake_s: 1800,
+    sleep_score: 84, readiness_score: 79,
     hr_lowest: 48, hr_average: 53.2,
     hrv_average: 61.5, temperature: 35.4, temperature_deviation: 0.3, spo2_average: 96.5,
     baselines: {
@@ -32,6 +33,27 @@ export function night(s: Summary, over: Partial<Night> = {}): Night {
       source: 'ring', epoch_s: 30, codes, total_sleep_s: 28_800, deep_s: 7200, light_s: 14_400,
       rem_s: 7200, awake_s: 0, onset_latency_s: 0, wake_count: 0, efficiency: 1,
       waso_s: 0, rem_latency_s: 7200, longest_deep_s: 7200,
+    },
+    scores: {
+      sleep: { score: s.sleep_score ?? 84, provisional: false, contributors: [
+        { key: 'total_sleep', weight: 35, score: 89, value: 7.5 },
+        { key: 'restfulness', weight: 15, score: 80, value: 0.04 },
+        { key: 'efficiency', weight: 10, score: 100, value: 0.94 },
+        { key: 'rem', weight: 10, score: 95, value: 1.6 },
+        { key: 'deep', weight: 10, score: 85, value: 1.0 },
+        { key: 'latency', weight: 10, score: 100, value: 0.2 },
+        { key: 'timing', weight: 10, score: 60, value: 2.8 },
+      ] },
+      readiness: { score: s.readiness_score ?? 79, provisional: true, contributors: [
+        { key: 'resting_hr', weight: 17, score: 95, value: -2 },
+        { key: 'previous_night', weight: 15, score: 84, value: 84 },
+        { key: 'hrv_balance', weight: 15, score: 80, value: 0.95 },
+        { key: 'temperature', weight: 13, score: 95, value: 0.3 },
+        { key: 'sleep_balance', weight: 12, score: 75, value: 7 },
+        { key: 'previous_day', weight: 10, score: null, value: null },
+        { key: 'recovery', weight: 10, score: 100, value: 0.35 },
+        { key: 'activity_balance', weight: 8, score: null, value: null },
+      ] },
     },
     series: {
       hr: { points: [[s.start_unix, 55], [s.start_unix + 300, 50], [s.start_unix + 600, 48]] },
@@ -102,7 +124,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 7;
+  apiLevel = 8;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };

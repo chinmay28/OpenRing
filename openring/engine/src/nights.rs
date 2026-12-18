@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::clock::{Clock, ClockRow};
+use crate::scores::Scores;
 use crate::staging::{self, StageCache};
 
 /// Nights in a personal baseline (as upstream's `TRAIL`).
@@ -128,6 +129,9 @@ pub struct Summary {
     pub light_s: Option<u32>,
     pub rem_s: Option<u32>,
     pub awake_s: Option<u32>,
+    /// 0–100, see [`crate::scores`]; set by [`crate::scores::apply`].
+    pub sleep_score: Option<u32>,
+    pub readiness_score: Option<u32>,
     pub hr_lowest: Option<f64>,
     pub hr_average: Option<f64>,
     pub hrv_average: Option<f64>,
@@ -152,6 +156,8 @@ pub struct Night {
     #[serde(flatten)]
     pub summary: Summary,
     pub stages: Option<Stages>,
+    /// The scores with their contributors (see [`crate::scores`]).
+    pub scores: Scores,
     /// Under their own key: flattened, they would collide with the summary's
     /// numbers of the same name.
     pub series: NightSeries,
@@ -468,6 +474,8 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
             light_s: None,
             rem_s: None,
             awake_s: None,
+            sleep_score: None,
+            readiness_score: None,
             hr_lowest: hr.min(),
             hr_average: hr.mean().map(round1),
             hrv_average: hrv.mean().map(round1),
@@ -477,6 +485,7 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
             baselines: Baselines::default(),
         },
         stages: None,
+        scores: Scores::default(),
         series: NightSeries {
             hr,
             hrv,
@@ -812,8 +821,11 @@ mod tests {
                 "hrv_average",
                 "id",
                 "light_s",
+                "readiness_score",
                 "rem_s",
+                "scores",
                 "series",
+                "sleep_score",
                 "spo2_average",
                 "stages",
                 "stages_source",

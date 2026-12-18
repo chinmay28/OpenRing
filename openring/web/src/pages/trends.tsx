@@ -37,6 +37,8 @@ interface Metric {
 }
 
 const METRICS: Metric[] = [
+  { label: 'Readiness score', value: (n) => n.readiness_score, baseline: () => null, show: (v) => num(v), color: 'var(--rem)' },
+  { label: 'Sleep score', value: (n) => n.sleep_score, baseline: () => null, show: (v) => num(v), color: 'var(--primary)' },
   { label: 'Lowest heart rate', value: (n) => n.hr_lowest, baseline: (n) => n.baselines.hr_lowest?.mean ?? null,
     show: (v) => `${num(v)} bpm`, color: 'var(--heart)' },
   { label: 'HRV', value: (n) => n.hrv_average, baseline: (n) => n.baselines.hrv_average?.mean ?? null,

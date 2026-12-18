@@ -31,6 +31,9 @@ export interface Summary {
   light_s: number | null;
   rem_s: number | null;
   awake_s: number | null;
+  /** 0–100, Open Ring's (`engine/src/scores.rs`); null when it can't be scored. */
+  sleep_score: number | null;
+  readiness_score: number | null;
   hr_lowest: number | null;
   hr_average: number | null;
   hrv_average: number | null;
@@ -65,8 +68,20 @@ export interface Stages {
   longest_deep_s: number;
 }
 
+/**
+ * One part of a score. `value` is in the unit its key implies: hours for
+ * `total_sleep`, `rem`, `deep`, `latency`, `timing` (from 03:00) and
+ * `sleep_balance`; a 0–1 share for `efficiency`, `restfulness` (awake) and
+ * `recovery`; bpm over usual for `resting_hr`; a ratio for `hrv_balance`;
+ * °C for `temperature`; active MET-minutes for `previous_day` and
+ * `activity_balance`; the sleep score for `previous_night`.
+ */
+export interface Contributor { key: string; weight: number; score: number | null; value: number | null }
+export interface Score { score: number; contributors: Contributor[]; provisional: boolean }
+
 export interface Night extends Summary {
   stages: Stages | null;
+  scores: { sleep: Score | null; readiness: Score | null };
   series: { hr: Series; hrv: Series; temperature: Series; spo2: Series };
 }
 
@@ -241,7 +256,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 7;
+export const API_LEVEL = 8;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {

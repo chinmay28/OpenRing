@@ -546,6 +546,8 @@ pub(crate) mod tests {
             light_s: Some(14_400),
             rem_s: Some(7_200),
             awake_s: Some(1_800),
+            sleep_score: Some(84),
+            readiness_score: Some(80),
             hr_lowest: Some(48.0),
             hr_average: Some(52.0),
             hrv_average: Some(60.0),
