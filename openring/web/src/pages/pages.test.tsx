@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
 import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
-import { byDay, dayKey, workoutName } from './activity.tsx';
+import { byDay, dayKey, stepsByDay, workoutName } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
 import { lastDays, meanOf } from './trends.tsx';
 import { keepRecent } from './live.tsx';
@@ -391,7 +391,20 @@ describe('Activity', () => {
     expect(screen.getByText('Walk')).toBeInTheDocument();
     expect(screen.getByText(/detected by the ring/)).toBeInTheDocument();
     expect(screen.getByText(/found from movement/)).toBeInTheDocument();
-    expect(screen.getByText(/12 stored, kept for when it can/)).toBeInTheDocument();
+    expect(screen.getByText(/its 12 step events are kept/)).toBeInTheDocument();
+    // Steps: the averaged hours, and what each source said.
+    expect(screen.getAllByText('≈ 3,050')).toHaveLength(2);
+    expect(screen.getByText('Ring motion').nextSibling).toHaveTextContent('2,700');
+    expect(screen.getByText('Ring intensity').nextSibling).toHaveTextContent('3,000');
+    expect(screen.getByText('Phone (Health Connect)').nextSibling).toHaveTextContent('3,300');
+  });
+
+  it('adds up hours of steps into days, each source apart', () => {
+    const [a, b] = activity().steps.hours;
+    const late = { start: a!.start + 86_400, motion: null, met: 10, phone: null, steps: 10 };
+    const days = stepsByDay([a!, b!, late]);
+    expect(days.get('2025-12-02')).toEqual({ steps: 3050, motion: 2700, met: 3000, phone: 3300 });
+    expect(days.get('2025-12-03')).toEqual({ steps: 10, motion: null, met: 10, phone: null });
   });
 
   it('steps between days', async () => {
@@ -408,7 +421,7 @@ describe('Activity', () => {
 
   it('says what it needs when there is nothing yet', async () => {
     const api = new FakeApi();
-    api.act = activity({ buckets: [], sessions: [], steps: { counted: false, stored_events: 0 } });
+    api.act = activity({ buckets: [], sessions: [], steps: { estimated: true, sources: [], hours: [], stored_events: 0 } });
     show(api, '/activity');
     expect(await screen.findByText(/No activity yet/)).toBeInTheDocument();
   });
@@ -475,5 +488,57 @@ describe('Units', () => {
     } finally {
       localStorage.clear();
     }
+  });
+});
+
+describe('Phone steps', () => {
+  const withShell = async (shell: Record<string, unknown>, body: () => Promise<void>) => {
+    (globalThis as Record<string, unknown>).OpenRingNative = { openSetup() {}, flashBadge() {}, ...shell };
+    try {
+      await body();
+    } finally {
+      delete (globalThis as Record<string, unknown>).OpenRingNative;
+    }
+  };
+
+  it('is absent in a browser and in an older app', async () => {
+    show(new FakeApi(), '/settings');
+    await screen.findByRole('button', { name: 'Export the database' });
+    expect(screen.queryByRole('switch', { name: 'Phone steps' })).toBeNull();
+  });
+
+  it('turns on through the shell and follows what it says', async () => {
+    let state = 'off';
+    const asked: boolean[] = [];
+    await withShell({
+      appMode: () => 'phone',
+      phoneSteps: () => state,
+      setPhoneSteps: (on: boolean) => asked.push(on),
+    }, async () => {
+      show(new FakeApi(), '/settings');
+      const toggle = await screen.findByRole('switch', { name: 'Phone steps' });
+      expect(toggle).not.toBeChecked();
+      await userEvent.click(toggle);
+      expect(asked).toEqual([true]);
+      // Health Connect granted: the shell says so.
+      state = 'on';
+      act(() => { window.dispatchEvent(new Event('openring-native')); });
+      expect(await screen.findByRole('switch', { name: 'Phone steps' })).toBeChecked();
+    });
+  });
+
+  it('says so without Health Connect', async () => {
+    await withShell({ phoneSteps: () => 'unavailable', setPhoneSteps: () => {} }, async () => {
+      show(new FakeApi(), '/settings');
+      expect(await screen.findByText(/Health Connect isn’t on this phone/)).toBeInTheDocument();
+    });
+  });
+
+  it('is not offered on a server’s pages', async () => {
+    await withShell({ appMode: () => 'server', switchMode: () => {}, phoneSteps: () => 'off', setPhoneSteps: () => {} }, async () => {
+      show(new FakeApi(), '/settings');
+      await screen.findByRole('button', { name: 'Use this phone' });
+      expect(screen.queryByRole('switch', { name: 'Phone steps' })).toBeNull();
+    });
   });
 });

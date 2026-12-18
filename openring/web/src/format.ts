@@ -37,6 +37,11 @@ export function num(v: number | null | undefined, decimals = 0): string {
   return v == null || !Number.isFinite(v) ? '—' : v.toFixed(decimals);
 }
 
+/** A whole count with thousands grouped: `12,345`. */
+export function count(v: number | null | undefined): string {
+  return v == null || !Number.isFinite(v) ? '—' : Math.round(v).toLocaleString('en-US');
+}
+
 /** `+0.3`, `−0.2`, `±0.0`: a signed difference (true minus sign). */
 export function signed(v: number | null | undefined, decimals = 1): string {
   if (v == null || !Number.isFinite(v)) return '—';

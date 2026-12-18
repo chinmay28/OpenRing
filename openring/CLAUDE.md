@@ -107,7 +107,8 @@ place they are composed (both binaries build exactly that).
 | `clock` | the ring's clock: ring-time deciseconds to unix time, from upstream's `epoch_time.py`; rows in capture order |
 | `nights` | `Timeline::build(rows)`: nights (summary, stages, series), undated nights, what is available |
 | `events` | `EventLog::build(rows, keep)`: counts by kind and the newest events, dated; the phone's clock anchors left out |
-| `activity` | `Activity::build(rows)`: the ring's MET levels (`0x50`) in quarter hours (intensity, MET-minutes, calories by the ring profile's weight) and workouts: the ring's own (`feature_session` for exercise HR) and sustained effort. What a workout *looks like* is an estimate, said as one; steps wait for an upstream decoder (their events are counted) |
+| `activity` | `Activity::build(rows)`: the ring's MET levels (`0x50`) in quarter hours (intensity, MET-minutes, calories by the ring profile's weight) and workouts: the ring's own (`feature_session` for exercise HR) and sustained effort. What a workout *looks like* is an estimate, said as one; the ring's own step events wait for an upstream decoder (they are counted) |
+| `steps` | steps by the hour, an estimate: the mean of the ring's motion records (`0x47`), its MET levels and the phone's count (`PhoneSteps`, `phone_steps.json`, sent by the shell to `PUT /_engine/phone-steps`), each where it has the hour |
 | `analysis` | the timeline, the event log and activity, cached until oura-store's tables change |
 | `ringops` | what may be changed on the ring: upstream's capture features (on/off, read back; `features.json` caches the last read) and a factory reset confirmed by the serial typed back |
 | `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync. One run of upstream's `live_heart_rate`, stopped from outside: never in short pieces, which reset the sensor before it finds a pulse |
@@ -176,6 +177,7 @@ cd web && npm ci && npx tsc --noEmit && npm test && npm run build
 | `Seal`, `KeystoreSeal` (`:app`) | the ring key's seal, wrapped by an Android Keystore key |
 | `SyncSchedule` | the background plans: every 3 h, hourly on the charger (unique names, `KEEP`) |
 | `BatteryAlerts`, `BatteryNotifier` (`:app`) | low-battery notices: once each at 20, 10 and 5 % as the ring's battery falls (a jump alerts once, for the lowest), re-armed by charging; fed after every sync |
+| `PhoneSteps`, `HealthSteps` (`:app`) | the phone's step count from Health Connect, hourly, when the owner turns it on in Settings (off by default): which hours to read and the body to send; read when the app opens and after a background sync, off forgets it |
 | `Exports` | which files the share sheet may have (`engine/exports/`, the export's name only) |
 
 Things to preserve:

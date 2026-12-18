@@ -107,13 +107,30 @@ export interface Workout {
   mean_met: number | null; peak_met: number | null; hr_average: number | null; hr_peak: number | null;
   active_kcal: number | null;
 }
+/**
+ * One hour of steps: each estimate the hour has (the ring's motion records,
+ * the ring's MET levels, the phone's own count) and their mean. Estimates,
+ * all of them: nothing reads a step count off the ring.
+ */
+export interface StepHour {
+  start: number; motion: number | null; met: number | null; phone: number | null; steps: number;
+}
+export type StepSource = 'motion' | 'met' | 'phone';
+export interface Steps {
+  estimated: boolean;
+  sources: StepSource[];
+  /** Oldest first. */
+  hours: StepHour[];
+  /** The ring's own step events, kept for when a decoder can read them. */
+  stored_events: number;
+}
 export interface Activity {
   bin_seconds: number;
   buckets: ActivityBucket[];
   /** Newest first. */
   sessions: Workout[];
   weight_kg: number | null;
-  steps: { counted: boolean; stored_events: number };
+  steps: Steps;
   undated: number;
 }
 

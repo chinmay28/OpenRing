@@ -120,12 +120,20 @@ var gradleDep = regexp.MustCompile(`(?m)^\s*(?:implementation|api)\("([^":]+):([
 // GradleGroups are the licences of the Android shell's dependency groups:
 // Gradle carries no licence metadata to read offline, so they are listed,
 // and a dependency from a group not listed fails the check until someone
-// looks. Transitive dependencies come from the same groups.
+// looks. Transitive dependencies come from the same groups (Guava, which
+// Health Connect's client ships, brings the annotation jars listed after it:
+// `gradlew :app:dependencies --configuration releaseRuntimeClasspath`).
 var GradleGroups = []struct{ Prefix, License, Name string }{
 	{"androidx.", "Apache-2.0", "AndroidX (Android Jetpack)"},
 	{"org.jetbrains.kotlin", "Apache-2.0", "Kotlin standard library"},
 	{"org.jetbrains.kotlinx", "Apache-2.0", "Kotlin extensions"},
 	{"com.squareup.", "Apache-2.0", "OkHttp and Okio"},
+	{"com.google.guava", "Apache-2.0", "Guava"},
+	{"com.google.code.findbugs", "Apache-2.0", "JSR 305 annotations"},
+	{"com.google.errorprone", "Apache-2.0", "Error Prone annotations"},
+	{"com.google.j2objc", "Apache-2.0", "J2ObjC annotations"},
+	{"org.checkerframework", "MIT", "Checker Framework qualifiers"},
+	{"org.jspecify", "Apache-2.0", "JSpecify annotations"},
 }
 
 // GradleShipped lists what build scripts link into the app (implementation

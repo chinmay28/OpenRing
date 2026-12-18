@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import type { Activity, ActivityBucket, LooksLike, Workout } from '../api.ts';
+import type { Activity, ActivityBucket, LooksLike, StepHour, StepSource, Workout } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Bars } from '../components/charts.tsx';
-import { clock, day, duration, num } from '../format.ts';
+import { clock, count, day, duration, num } from '../format.ts';
+import { phoneShell } from '../native.ts';
 
 /** One calendar day (this device's zone) of the engine's quarter hours. */
 export interface Day {
@@ -48,6 +49,61 @@ export function byDay(buckets: ActivityBucket[]): Day[] {
     d.lightHours[h] = (d.lightHours[h] ?? 0) + b.light_s;
   }
   return [...days.values()].sort((a, b) => a.start - b.start);
+}
+
+/** One day's steps: the averaged estimate, and what each source said. */
+export interface DaySteps {
+  steps: number;
+  /** Each source's total over the hours it covered (absent: none that day). */
+  motion: number | null;
+  met: number | null;
+  phone: number | null;
+}
+
+/** The engine's hours of steps added up into calendar days (this device's zone). */
+export function stepsByDay(hours: StepHour[]): Map<string, DaySteps> {
+  const out = new Map<string, DaySteps>();
+  const add = (a: number | null, b: number | null) => (b == null ? a : (a ?? 0) + b);
+  for (const h of hours) {
+    const key = dayKey(h.start);
+    const d = out.get(key) ?? { steps: 0, motion: null, met: null, phone: null };
+    d.steps += h.steps;
+    d.motion = add(d.motion, h.motion);
+    d.met = add(d.met, h.met);
+    d.phone = add(d.phone, h.phone);
+    out.set(key, d);
+  }
+  return out;
+}
+
+const SOURCES: Record<StepSource, string> = {
+  motion: 'Ring motion',
+  met: 'Ring intensity',
+  phone: 'Phone (Health Connect)',
+};
+
+/** The day's steps, each source's estimate, and how they make the number. */
+function StepsCard(props: { s: DaySteps | undefined; stored: number }) {
+  const { s } = props;
+  const sources = (['motion', 'met', 'phone'] as StepSource[]).filter((k) => s?.[k] != null);
+  const canAddPhone = !sources.includes('phone') && phoneShell()?.phoneSteps != null;
+  return (
+    <div className="card">
+      <h2><span>Steps</span><span>{s ? `≈ ${count(s.steps)}` : ''}</span></h2>
+      {sources.length === 0
+        ? <p className="sub">No estimate for this day.</p>
+        : sources.map((k) => (
+          <div className="row" key={k}><span>{SOURCES[k]}</span><span>{count(s![k])}</span></div>
+        ))}
+      <p className="note">
+        An estimate: each hour is the average of the estimates it has. The ring's motion records (rhythmic
+        gait) and its intensity each give one; your phone's own count is the third, when you share it.
+        Nothing can read the ring's step count itself yet
+        {props.stored > 0 ? ` (its ${props.stored} step events are kept for when it can)` : ''}.
+        {canAddPhone && ' Add your phone\'s count in Settings.'}
+      </p>
+    </div>
+  );
 }
 
 const LOOKS: Record<LooksLike, string> = {
@@ -112,7 +168,6 @@ export function ActivityPage() {
     return (
       <Page title="Activity">
         <p className="sub">No activity yet. The ring records how much you move all day; it shows here after a sync.</p>
-        <StepsNote a={a} />
       </Page>
     );
   }
@@ -120,6 +175,7 @@ export function ActivityPage() {
   const d = days[index]!;
   const workouts = a.sessions.filter((w) => dayKey(w.start) === d.key);
   const week = days.slice(Math.max(0, index - 6), index + 1);
+  const steps = stepsByDay(a.steps.hours).get(d.key);
   return (
     <Page title="Activity">
       <div className="card">
@@ -138,8 +194,9 @@ export function ActivityPage() {
         <div className="tile"><span>Light activity</span><b>{duration(d.light_s)}</b></div>
         <div className="tile"><span>Active calories</span><b>{num(d.kcal)}<small>kcal</small></b>
           {a.weight_kg == null && <em>needs your weight on the ring</em>}</div>
-        <div className="tile"><span>Steps</span><b>—</b><em>not readable yet</em></div>
+        <div className="tile"><span>Steps</span><b>{steps ? `≈ ${count(steps.steps)}` : '—'}</b><em>an estimate</em></div>
       </div>
+      <StepsCard s={steps} stored={a.steps.stored_events} />
       <div className="card">
         <h2><span>Workouts</span><span>{workouts.length || ''}</span></h2>
         {workouts.length === 0
@@ -156,17 +213,6 @@ export function ActivityPage() {
         <Bars values={week.map((w) => (w.moderate_s + w.vigorous_s) / 60)} color="var(--primary)"
           label="Active minutes by day" fromZero />
       </div>
-      <StepsNote a={a} />
     </Page>
-  );
-}
-
-function StepsNote(props: { a: Activity }) {
-  if (props.a.steps.counted) return null;
-  return (
-    <p className="note">
-      Steps: the ring records them, but nothing can read its step events yet
-      {props.a.steps.stored_events > 0 ? ` (${props.a.steps.stored_events} stored, kept for when it can)` : ''}.
-    </p>
   );
 }

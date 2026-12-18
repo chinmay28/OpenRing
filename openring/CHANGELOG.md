@@ -15,6 +15,10 @@ is what will release it (as in CountRoster). Nothing is released yet.
   steps, SpO2, …), read and switched from the app; Advanced: re-decode by
   hand, and a factory reset confirmed by the ring's serial. API level 5.
 - Settings: temperature in °C or °F.
+- Steps, as an estimate: each hour averages the estimates it has, from the
+  ring's motion (its gait records), from its intensity, and from the
+  phone's own count in Health Connect when you turn on "Phone steps" in
+  Settings (off by default). Each source shows on the Activity page.
 - Notifications when the ring's battery falls to 20 %, 10 % and 5 % (once
   each, checked after every sync; charging re-arms them).
 - Fixed: a ring operation right after another could lose its connection to

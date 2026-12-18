@@ -23,6 +23,7 @@ import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.content.FileProvider
+import androidx.health.connect.client.PermissionController
 import io.github.chinmay28.openring.core.AppMode
 import io.github.chinmay28.openring.core.Endpoint
 import io.github.chinmay28.openring.core.EngineClient
@@ -51,6 +52,15 @@ class MainActivity : ComponentActivity() {
 
     /** The server the page was loaded from, when the app runs on one. */
     private var server: AppMode.Server? = null
+
+    /** Health Connect's permission screen, for sharing the phone's steps. */
+    private val askSteps = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        if (granted.containsAll(HealthSteps.PERMISSIONS)) {
+            HealthSteps.setEnabled(this, true)
+            pushSteps()
+        }
+        nativeChanged()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +135,10 @@ class MainActivity : ComponentActivity() {
         EngineHost.get(this).whenReady(onReady = { ep ->
             background(io, { RingStatus.parse(EngineClient(ep).ring().orThrow().body) }) { r ->
                 r.onSuccess { ring ->
-                    if (ring.isSetUp) BatteryNotifier.report(this, ring.batteryPercent)
+                    if (ring.isSetUp) {
+                        BatteryNotifier.report(this, ring.batteryPercent)
+                        pushSteps()
+                    }
                     if (!ring.isSetUp) {
                         startActivity(Intent(this, SetupActivity::class.java))
                         finish()
@@ -135,6 +148,17 @@ class MainActivity : ComponentActivity() {
                 }.onFailure { failed(it) }
             }
         }, onError = ::failed)
+    }
+
+    /** Send the phone's new hours of steps to the engine, when shared. */
+    private fun pushSteps() {
+        if (!HealthSteps.enabled(this) || server != null) return
+        background(io, { HealthSteps.push(this, EngineClient(engine())) }) { }
+    }
+
+    /** Tell the page something the shell holds changed (`NATIVE_EVENT` in `native.ts`). */
+    private fun nativeChanged() {
+        web.evaluateJavascript("window.dispatchEvent(new Event('openring-native'))", null)
     }
 
     /** Whether [url] is a page of wherever the app runs now. */
@@ -267,6 +291,30 @@ class MainActivity : ComponentActivity() {
         /** The developer badge, full screen, as on the first screen. */
         @JavascriptInterface
         fun flashBadge() = onPage { DevBadge.flash(this@MainActivity) }
+
+        /** Whether the phone's step count is shared: unavailable, off or on. Synchronous. */
+        @JavascriptInterface
+        fun phoneSteps(): String = HealthSteps.state(this@MainActivity)
+
+        /** Share the phone's steps (Health Connect asks first) or stop and forget them. */
+        @JavascriptInterface
+        fun setPhoneSteps(on: Boolean) = onPage {
+            val activity = this@MainActivity
+            if (server != null || !HealthSteps.available(activity)) return@onPage
+            if (!on) {
+                background(io, { HealthSteps.stop(activity, EngineClient(engine())) }) { nativeChanged() }
+                return@onPage
+            }
+            background(io, { HealthSteps.granted(activity) }) { r ->
+                if (r.getOrDefault(false)) {
+                    HealthSteps.setEnabled(activity, true)
+                    pushSteps()
+                    nativeChanged()
+                } else {
+                    askSteps.launch(HealthSteps.PERMISSIONS)
+                }
+            }
+        }
 
         /** Hand an export of the database to the share sheet. Only an export. */
         @JavascriptInterface

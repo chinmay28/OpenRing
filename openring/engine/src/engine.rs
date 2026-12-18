@@ -44,6 +44,8 @@ struct Inner {
     live_limits: Limits,
     /// Held while a HomeAPI push or restore runs: one at a time.
     homeapi_busy: std::sync::Mutex<()>,
+    /// Held while the phone's step file is read and rewritten.
+    phone_steps: std::sync::Mutex<()>,
 }
 
 /// What `/api/ring` reports.
@@ -94,6 +96,7 @@ impl Engine {
                 analysis: Analysis::default(),
                 live: LiveHub::default(),
                 live_limits: Limits::default(),
+                phone_steps: std::sync::Mutex::new(()),
                 homeapi_busy: std::sync::Mutex::new(()),
             }),
         }
@@ -282,11 +285,52 @@ impl Engine {
 
     /// Activity: totals by the quarter hour and workouts, recomputed only
     /// when the database has changed.
-    pub async fn activity(&self) -> Result<Arc<crate::activity::Activity>, String> {
+    /// With the phone's step count averaged in, when the shell sent one.
+    pub async fn activity(&self) -> Result<crate::activity::Activity, String> {
         let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || inner.analysis.activity(&inner.data.db_path()))
-            .await
-            .map_err(|e| format!("analysis thread: {e}"))?
+        let ring =
+            tokio::task::spawn_blocking(move || inner.analysis.activity(&inner.data.db_path()))
+                .await
+                .map_err(|e| format!("analysis thread: {e}"))??;
+        let phone = self.phone_steps().map_err(|e| e.to_string())?;
+        Ok(ring.with_phone(&phone))
+    }
+
+    /// The phone's step count by the hour, as the shell last sent it.
+    pub fn phone_steps(&self) -> std::io::Result<crate::steps::PhoneSteps> {
+        Ok(self
+            .inner
+            .data
+            .read_json(crate::steps::PHONE_FILE)?
+            .unwrap_or_default())
+    }
+
+    /// Take the shell's hours of the phone's count (Health Connect).
+    pub fn merge_phone_steps(
+        &self,
+        hours: &[crate::steps::PhoneHour],
+    ) -> Result<(), PhoneStepsError> {
+        let _guard = self
+            .inner
+            .phone_steps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut phone = self.phone_steps()?;
+        phone.merge(hours).map_err(PhoneStepsError::Invalid)?;
+        Ok(self
+            .inner
+            .data
+            .write_json(crate::steps::PHONE_FILE, &phone)?)
+    }
+
+    /// The owner stopped sharing the phone's count: forget it.
+    pub fn clear_phone_steps(&self) -> std::io::Result<()> {
+        let _guard = self
+            .inner
+            .phone_steps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.inner.data.remove_json(crate::steps::PHONE_FILE)
     }
 
     /// Copy the database for the owner to take away (`None` before the first
@@ -593,6 +637,20 @@ pub struct HomeApiStatus {
 
 /// The measurements' cache in the data directory.
 pub const FEATURES_FILE: &str = "features.json";
+
+/// Why the phone's steps weren't kept.
+#[derive(Debug)]
+pub enum PhoneStepsError {
+    /// The hours were wrong: none of them kept.
+    Invalid(String),
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for PhoneStepsError {
+    fn from(e: std::io::Error) -> Self {
+        PhoneStepsError::Io(e)
+    }
+}
 
 /// Why something asked of the ring itself didn't happen.
 #[derive(Debug, thiserror::Error)]

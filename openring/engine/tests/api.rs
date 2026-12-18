@@ -668,7 +668,7 @@ async fn sync_to_end(app: &App) {
 }
 
 #[tokio::test]
-async fn activity_says_what_it_has_and_that_steps_wait() {
+async fn activity_says_what_it_has_and_steps_are_estimates() {
     let app = app();
     let (status, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -676,11 +676,51 @@ async fn activity_says_what_it_has_and_that_steps_wait() {
         body,
         json!({
             "bin_seconds": 0, "buckets": [], "sessions": [], "weight_kg": null,
-            "steps": { "counted": false, "stored_events": 0 }, "undated": 0
+            "steps": { "estimated": true, "sources": [], "hours": [], "stored_events": 0 },
+            "undated": 0
         })
     );
     let (status, _) = call(&app, As::Stranger, Method::GET, "/api/activity", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_phones_steps_are_the_shells_to_send_and_join_activity() {
+    let app = app();
+    let hours = json!({ "hours": [
+        { "start": 1_764_630_000, "steps": 1200 },
+        { "start": 1_764_630_000 + 3600, "steps": 40 }
+    ]});
+    let path = "/_engine/phone-steps";
+    let (status, _) = call(&app, As::Page, Method::PUT, path, Some(hours.clone())).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the page can't write them"
+    );
+    let (status, body) = call(&app, As::Shell, Method::PUT, path, Some(hours)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    let steps = &body["steps"];
+    assert_eq!(steps["sources"], json!(["phone"]));
+    assert_eq!(
+        steps["hours"][0],
+        json!({ "start": 1_764_630_000,
+                "motion": null, "met": null, "phone": 1200, "steps": 1200 })
+    );
+    assert_eq!(steps["hours"].as_array().unwrap().len(), 2);
+
+    let bad = json!({ "hours": [{ "start": 1_764_630_001, "steps": 5 }] });
+    let (status, _) = call(&app, As::Shell, Method::PUT, path, Some(bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "not the start of an hour");
+    let (status, _) = call(&app, As::Shell, Method::PUT, path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(&app, As::Shell, Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    assert_eq!(body["steps"]["hours"], json!([]), "forgotten");
 }
 
 #[tokio::test]

@@ -47,6 +47,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
                     // The sync brought the ring's battery with its events.
                     runCatching { BatteryNotifier.report(applicationContext, RingStatus.parse(client.ring().orThrow().body).batteryPercent) }
                         .onFailure { Log.w(TAG, "battery reading after sync", it) }
+                    // The phone's steps, when shared (Health Connect may refuse a background read).
+                    HealthSteps.push(applicationContext, client)
                     Result.success()
                 }
                 is SyncRunner.Outcome.Failed -> {

@@ -71,7 +71,11 @@ export function activity(over: Partial<Activity> = {}): Activity {
       { start: day, end: day + 1800, source: 'ring', looks_like: 'walking', mean_met: 3.8, peak_met: 4.4,
         hr_average: 101, hr_peak: 118, active_kcal: 95 },
     ],
-    weight_kg: 75, steps: { counted: false, stored_events: 12 }, undated: 0,
+    weight_kg: 75, undated: 0,
+    steps: { estimated: true, sources: ['motion', 'met', 'phone'], stored_events: 12, hours: [
+      { start: day, motion: 2400, met: 3000, phone: 3300, steps: 2900 },
+      { start: day + 3600, motion: 300, met: 0, phone: null, steps: 150 },
+    ] },
     ...over,
   };
 }

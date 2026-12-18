@@ -4,6 +4,7 @@ import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { DataCard } from './data.tsx';
 import { HomeApiCard } from './homeapi.tsx';
 import { ModeCard } from './mode.tsx';
+import { PhoneStepsCard } from './phonesteps.tsx';
 import { setTempUnit, tempUnit, type TempUnit } from '../units.ts';
 
 /** Where the source is: AGPL §13 asks a network service to offer it. */
@@ -33,6 +34,7 @@ export function SettingsPage() {
         )}
       </div>
       <UnitsCard />
+      <PhoneStepsCard />
       <ModeCard />
       <HomeApiCard />
       <div className="card">

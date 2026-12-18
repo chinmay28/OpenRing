@@ -61,7 +61,8 @@ one tap. API:
 | `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
 | `GET /api/events` | the ring's events: counts by kind and the newest 100 |
 | `GET /api/live/hr` | live heart rate (server-sent events) |
-| `GET /api/activity` | activity by the quarter hour, workouts, whether steps are counted |
+| `GET /api/activity` | activity by the quarter hour, workouts, steps by the hour (each estimate and their average) |
+| `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (the shell, from Health Connect) |
 | `GET`/`PATCH /api/ring/features`, `POST /api/ring/features/read` | the ring's measurements: as last read, switched, read now |
 | `POST /api/ring/factory-reset` | wipe the ring (its serial typed back to confirm) |
 | `POST /api/data/redecode` | decode stored events again |

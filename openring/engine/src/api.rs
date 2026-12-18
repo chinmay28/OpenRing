@@ -13,7 +13,7 @@
 //! | `GET /api/nights` | every dated night's summary, oldest first, and what data exists |
 //! | `GET /api/nights/{id}` | one night with its stages and series: 404 if unknown |
 //! | `GET /api/events` | the ring's events: the total, counts by kind, the newest 100 (newest first), each dated when the clock can |
-//! | `GET /api/activity` | activity by the quarter hour, workouts (newest first), and whether steps are counted |
+//! | `GET /api/activity` | activity by the quarter hour, workouts (newest first), and steps by the hour: each estimate (ring motion, ring MET, the phone) and their mean |
 //! | `GET /api/ring/features` | the measurements as last read from the ring (`read_unix` null before the first read); never touches it |
 //! | `POST /api/ring/features/read` | read them from the ring: 200, 400 without a ring or key, 409 while busy, 502 if the ring fails |
 //! | `PATCH /api/ring/features` | switch measurements (`{"changes": [{"id", "on"}]}`) and read them back; statuses as the read, 400 for anything but a capture feature |
@@ -33,6 +33,7 @@
 //! | `GET`/`PUT /_engine/ring` | which ring to connect to |
 //! | `PUT`/`DELETE /_engine/key` | the ring's auth key; never read back |
 //! | `POST /_engine/pair` | install a key on a factory-reset ring: 200, 400 without a ring, 409 while busy, 502 if the ring refuses |
+//! | `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (Health Connect), `{"hours":[{"start","steps"}]}`: 204, 400 for an hour that isn't one; DELETE forgets it |
 //! | `GET /_engine/link` | WebSocket: the BLE relay (relay engines only) |
 
 use axum::body::Bytes;
@@ -50,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::data::{parse_key, RingConfig};
-use crate::engine::{Engine, HomeApiError, RingOpError};
+use crate::engine::{Engine, HomeApiError, PhoneStepsError, RingOpError};
 use crate::gate::{Caller, Gate, SESSION_COOKIE};
 use crate::homeapi::{self, RestoreError};
 use crate::live::LiveEvent;
@@ -95,6 +96,10 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/_engine/ring", get(get_ring).put(put_ring))
         .route("/_engine/key", put(put_key).delete(delete_key))
         .route("/_engine/pair", post(pair))
+        .route(
+            "/_engine/phone-steps",
+            put(put_phone_steps).delete(delete_phone_steps),
+        )
         .route("/_engine/link", get(link))
         .fallback(fallback)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
@@ -188,7 +193,7 @@ async fn events(State(s): State<AppState>) -> Response {
 
 async fn activity(State(s): State<AppState>) -> Response {
     match s.engine.activity().await {
-        Ok(a) => Json(&*a).into_response(),
+        Ok(a) => Json(a).into_response(),
         Err(e) => internal(e),
     }
 }
@@ -504,6 +509,33 @@ async fn pair(State(s): State<AppState>) -> Response {
 
 async fn delete_key(State(s): State<AppState>) -> Response {
     match s.engine.data().delete_key() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct PhoneStepsBody {
+    hours: Vec<crate::steps::PhoneHour>,
+}
+
+/// Bearer only: the shell's hours of the phone's own count (Health Connect).
+async fn put_phone_steps(State(s): State<AppState>, body: Bytes) -> Response {
+    let Some(PhoneStepsBody { hours }) = parse_body::<PhoneStepsBody>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "expected {\"hours\":[{\"start\":<unix hour>,\"steps\":<count>}]}",
+        );
+    };
+    match s.engine.merge_phone_steps(&hours) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(PhoneStepsError::Invalid(e)) => error(StatusCode::BAD_REQUEST, e),
+        Err(PhoneStepsError::Io(e)) => internal(e),
+    }
+}
+
+async fn delete_phone_steps(State(s): State<AppState>) -> Response {
+    match s.engine.clear_phone_steps() {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
     }

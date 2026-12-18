@@ -15,10 +15,12 @@
 //!   What a session *looks like* (running, walking, strength…) is an
 //!   estimate from its intensity and heart rate, said as one: Oura names
 //!   workouts with a model in its cloud, which nothing here has;
-//! - **steps**: not counted. The ring's step totals (`activity_summary`,
-//!   `0x51`/`0x52`) have no decoder upstream yet, and its gait records
-//!   (`0x7e`/`0x7f`) need Oura's step model. How many of those events are
-//!   stored is reported, so a decoder upstream lands on data already here.
+//! - **steps**: estimated, never counted. The ring's step totals
+//!   (`activity_summary`, `0x51`/`0x52`) have no decoder upstream yet, and its
+//!   gait records (`0x7e`/`0x7f`) need Oura's step model; how many of those
+//!   are stored is reported. Meanwhile [`crate::steps`] estimates from the
+//!   ring's motion records (`0x47`) and MET levels, by the hour, and averages
+//!   them with the phone's count when the owner shares it.
 //!
 //! Calories are `(MET − 1) × weight × hours` above light intensity, with the
 //! weight the ring's own profile holds (`user_information`, `0x5c`), when it
@@ -30,6 +32,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::nights::{mean, numbers, ring_clock, EventRow};
+use crate::steps::{self, PhoneSteps, RingHours, Steps};
 
 /// Buckets the totals come in: small enough for any calendar day to be
 /// whole buckets in any zone with whole-quarter-hour offsets.
@@ -49,6 +52,7 @@ const MAX_SESSION_S: i64 = 6 * 3600;
 /// MET bin length when the stream doesn't say (ecore's MET is per minute).
 pub const DEFAULT_BIN_S: i64 = 60;
 
+const TAG_MOTION: u8 = 0x47;
 const TAG_ACTIVITY: u8 = 0x50;
 const TAG_SUMMARY_1: u8 = 0x51;
 const TAG_SUMMARY_2: u8 = 0x52;
@@ -69,9 +73,13 @@ pub struct Activity {
     pub sessions: Vec<Session>,
     /// The weight calories use (the ring's profile), if it holds one.
     pub weight_kg: Option<f64>,
+    /// Without the phone's count until [`Activity::with_phone`].
     pub steps: Steps,
     /// MET events the clock couldn't date.
     pub undated: usize,
+    /// The ring's step estimates by the hour, for [`Activity::with_phone`].
+    #[serde(skip)]
+    pub ring_steps: RingHours,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -101,31 +109,32 @@ pub struct Session {
     pub active_kcal: Option<f64>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, PartialEq)]
-pub struct Steps {
-    /// Whether steps are counted: not until upstream decodes them.
-    pub counted: bool,
-    /// Stored step events (`0x51`, `0x52`, `0x7e`, `0x7f`) waiting for a decoder.
-    pub stored_events: usize,
-}
-
 /// One MET bin: when it starts, its level.
 type Bin = (i64, f64);
 
 impl Activity {
+    /// This activity with the phone's step count averaged in.
+    pub fn with_phone(&self, phone: &PhoneSteps) -> Activity {
+        Activity {
+            steps: Steps::combine(&self.ring_steps, phone, self.steps.stored_events),
+            ..self.clone()
+        }
+    }
+
     pub fn build(rows: &[EventRow]) -> Activity {
         let clock = ring_clock(rows);
         let mut out = Activity::default();
+        let mut stored_steps = 0;
         let mut met_events: Vec<(i64, Vec<f64>)> = Vec::new();
         let mut heart: Vec<(i64, f64)> = Vec::new();
         let mut marks: Vec<(i64, u64)> = Vec::new(); // exercise sessions: time, status
         for (ds, tag, json, captured) in rows {
             match *tag {
                 TAG_SUMMARY_1 | TAG_SUMMARY_2 | TAG_STEPS_1 | TAG_STEPS_2 => {
-                    out.steps.stored_events += 1;
+                    stored_steps += 1;
                     continue;
                 }
-                TAG_ACTIVITY | TAG_USER | TAG_IBI | TAG_SESSION => {}
+                TAG_MOTION | TAG_ACTIVITY | TAG_USER | TAG_IBI | TAG_SESSION => {}
                 _ => continue,
             }
             let Ok(value) = serde_json::from_str::<Value>(json) else {
@@ -154,6 +163,14 @@ impl Activity {
                         met_events.push((t, mets));
                     }
                 }
+                TAG_MOTION => {
+                    let byte = |k: &str| value.get(k).and_then(Value::as_u64).unwrap_or(0) as u8;
+                    let regular = byte("regularity") != 0;
+                    out.ring_steps.add_motion(
+                        t,
+                        steps::from_motion(regular, byte("low_intensity"), byte("high_intensity")),
+                    );
+                }
                 TAG_IBI => {
                     for bpm in numbers(&value, "hr_bpm").filter(|b| (30.0..=220.0).contains(b)) {
                         heart.push((t, bpm));
@@ -175,6 +192,11 @@ impl Activity {
         out.bin_seconds = bin_seconds(&met_events);
         let bins = lay_bins(&met_events, out.bin_seconds);
         out.buckets = buckets(&bins, out.bin_seconds, out.weight_kg);
+        for &(start, met) in &bins {
+            out.ring_steps
+                .add_met(start, steps::from_met(met, out.bin_seconds));
+        }
+        out.steps = Steps::combine(&out.ring_steps, &PhoneSteps::default(), stored_steps);
 
         let mut sessions: Vec<Session> = Vec::new();
         for (start, end) in ring_sessions(&marks) {
@@ -534,13 +556,46 @@ mod tests {
             (21, TAG_STEPS_2, json!({})),
         ];
         let a = Activity::build(&rows(ev));
-        assert_eq!(
-            a.steps,
-            Steps {
-                counted: false,
-                stored_events: 3
-            }
-        );
+        assert_eq!(a.steps.stored_events, 3);
+        assert!(a.steps.hours.is_empty());
+    }
+
+    #[test]
+    fn estimates_steps_from_motion_and_met_then_the_phone() {
+        // Ten minutes walking (3 MET, minute bins) and two gait windows.
+        let ev = vec![
+            mets(600, &[3.0; 10]),
+            (
+                300,
+                TAG_MOTION,
+                json!({ "regularity": 1, "low_intensity": 30, "high_intensity": 0 }),
+            ),
+            (
+                330,
+                TAG_MOTION,
+                json!({ "regularity": 1, "low_intensity": 30, "high_intensity": 0 }),
+            ),
+        ];
+        let a = Activity::build(&rows(ev));
+        assert_eq!(a.steps.sources, vec!["motion", "met"]);
+        let total = |a: &Activity, f: fn(&steps::StepHour) -> Option<u32>| {
+            a.steps.hours.iter().filter_map(f).sum::<u32>()
+        };
+        assert_eq!(total(&a, |h| h.met), 1050, "10 minutes at 105 a minute");
+        assert_eq!(total(&a, |h| h.motion), 99, "60 s of gait at 1.65");
+        // The phone joins in where it has a count.
+        let hour = a.steps.hours[0].start;
+        let mut phone = PhoneSteps::default();
+        phone
+            .merge(&[steps::PhoneHour {
+                start: hour,
+                steps: 900,
+            }])
+            .unwrap();
+        let with = a.with_phone(&phone);
+        assert_eq!(with.steps.sources, vec!["motion", "met", "phone"]);
+        assert_eq!(with.steps.hours[0].phone, Some(900));
+        assert_eq!(a.steps.hours[0].phone, None, "the cached one unchanged");
     }
 
     #[test]
