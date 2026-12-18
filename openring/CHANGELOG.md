@@ -5,6 +5,13 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Blood oxygen for every night, on the Night page and Trends: the
+  average, the lowest, the share of readings under 90 % and breathing
+  dips (falls of 3 points or more) per hour, with a 5-minute chart. Rings
+  that send only their red/infrared light ratios (Ring 4) are converted
+  with upstream's calibration and said to be an estimate; it is not a
+  medical test. API level 10.
+
 - VO2 max on Trends: estimated from your resting heart rate and the age in
   the ring's profile (the heart-rate ratio method), with how it compares
   for your age; a watch's measurement from Health Connect, when there is

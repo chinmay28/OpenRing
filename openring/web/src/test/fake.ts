@@ -14,7 +14,7 @@ export function summary(i: number, over: Partial<Summary> = {}): Summary {
     stages_source: 'ring', deep_s: 5400, light_s: 13_500, rem_s: 7 * 3600 + 30 * 60 - 5400 - 13_500, awake_s: 1800,
     sleep_score: 84, readiness_score: 79,
     hr_lowest: 48, hr_average: 53.2,
-    hrv_average: 61.5, temperature: 35.4, temperature_deviation: 0.3, spo2_average: 96.5,
+    hrv_average: 61.5, temperature: 35.4, temperature_deviation: 0.3, spo2_average: 96.5, breathing_dips_per_hour: 1.2,
     baselines: {
       hr_lowest: i > 0 ? { mean: 50, nights: i } : null,
       hrv_average: i > 0 ? { mean: 55, nights: i } : null,
@@ -55,11 +55,12 @@ export function night(s: Summary, over: Partial<Night> = {}): Night {
         { key: 'activity_balance', weight: 8, score: null, value: null },
       ] },
     },
+    spo2: { source: 'ratio', average: 96.5, lowest: 89.4, below_90: 0.004, readings: 900, dips: 9, dips_per_hour: 1.2, breathing: 'few' },
     series: {
       hr: { points: [[s.start_unix, 55], [s.start_unix + 300, 50], [s.start_unix + 600, 48]] },
       hrv: { points: [[s.start_unix, 50], [s.start_unix + 300, 62]] },
       temperature: { points: [[s.start_unix, 35.3], [s.start_unix + 3600, 35.5]] },
-      spo2: { points: [] },
+      spo2: { points: [[s.start_unix, 96.8], [s.start_unix + 300, 96.1]] },
     },
     ...over,
   };
@@ -124,7 +125,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 9;
+  apiLevel = 10;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };

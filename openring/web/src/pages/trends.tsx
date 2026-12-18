@@ -47,6 +47,8 @@ const METRICS: Metric[] = [
     show: (v) => `${signed(v == null ? null : tempDelta(v))} ${tempLabel()}`, color: 'var(--warm)' },
   { label: 'Sleep', value: (n) => n.total_sleep_s ?? n.time_in_bed_s,
     baseline: (n) => n.baselines.total_sleep_s?.mean ?? null, show: duration, color: 'var(--light)' },
+  { label: 'Blood oxygen', value: (n) => n.spo2_average, baseline: () => null, show: (v) => (v == null ? '—' : `${num(v, 1)}%`), color: 'var(--primary)' },
+  { label: 'Breathing dips', value: (n) => n.breathing_dips_per_hour, baseline: () => null, show: (v) => (v == null ? '—' : `${num(v, 1)}/h`), color: 'var(--warm)' },
   { label: 'Deep sleep', value: (n) => n.deep_s, baseline: () => null, show: duration, color: 'var(--deep)' },
   { label: 'REM sleep', value: (n) => n.rem_s, baseline: () => null, show: duration, color: 'var(--rem)' },
 ];

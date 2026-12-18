@@ -81,6 +81,26 @@ describe('Night', () => {
     expect(screen.queryByText(/Open Ring's own scores/)).toBeNull();
   });
 
+  it('shows the night\'s blood oxygen and breathing dips', async () => {
+    show(new FakeApi());
+    const card = (await screen.findByText('Blood oxygen')).closest('.card') as HTMLElement;
+    expect(card).toHaveTextContent('96.5% average');
+    expect(within(card).getByText('Lowest').closest('.tile')).toHaveTextContent('89.4%');
+    expect(within(card).getByText('Under 90%').closest('.tile')).toHaveTextContent('0.4%');
+    expect(within(card).getByText('Few breathing dips')).toBeInTheDocument();
+    expect(within(card).getByText(/light ratios/)).toBeInTheDocument();
+    expect(within(card).getByText(/can't diagnose sleep apnea/)).toBeInTheDocument();
+  });
+
+  it('keeps the oxygen tile when a night has no details', async () => {
+    const api = new FakeApi();
+    const last = api.list.nights[2]!;
+    api.details.set(last.id, night(last, { spo2: null }));
+    show(api);
+    const tile = (await screen.findByText('Blood oxygen')).closest('.tile') as HTMLElement;
+    expect(tile).toHaveTextContent('97%');
+  });
+
   it('reads a score as a word', () => {
     expect([90, 75, 62, 40].map(scoreWord)).toEqual(['Optimal', 'Good', 'Fair', 'Pay attention']);
   });
@@ -189,10 +209,11 @@ describe('Trends', () => {
     expect(screen.getByRole('img', { name: 'Deep sleep' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Average time in each stage' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Readiness score' })).toBeInTheDocument();
-    // Eight metrics and the stage mix.
-    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(9);
+    expect(screen.getByRole('img', { name: 'Breathing dips' })).toBeInTheDocument();
+    // Ten metrics and the stage mix.
+    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(11);
     await userEvent.click(screen.getByRole('tab', { name: '7 d' }));
-    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(9);
+    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(11);
     expect(screen.getByRole('tab', { name: '7 d' })).toHaveAttribute('aria-selected', 'true');
   });
 });

@@ -32,4 +32,6 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 ///    summaries; `scores` with their contributors in a night).
 /// 9: VO2 max (`/api/vo2max`), and Health Connect's VO2 max readings
 ///    (`vo2max` in `/_engine/health`).
-pub const API_LEVEL: u32 = 9;
+/// 10: blood oxygen per night (`spo2` in a night, `breathing_dips_per_hour` in
+///    summaries), from the ring's ratios when it sent no percentages.
+pub const API_LEVEL: u32 = 10;

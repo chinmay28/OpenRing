@@ -222,6 +222,7 @@ mod tests {
             temperature: None,
             temperature_deviation: None,
             spo2_average: None,
+            breathing_dips_per_hour: None,
             baselines: Baselines::default(),
         }
     }

@@ -17,7 +17,8 @@
 //! - heart rate from the IBI stream (`0x60`), or the 5-minute `hrv_event`
 //!   (`0x5d`) where there are no beats; HRV (RMSSD) from `0x5d`; skin
 //!   temperature from `sleep_temp_event` (`0x75`), else `temp_event` (`0x46`);
-//!   SpO2 from `spo2_event` (`0x6f`).
+//!   SpO2 from `spo2_event` (`0x6f`) percentages, else the raw ratios of
+//!   `spo2_r_pi_event` (`0x8b`) converted by [`crate::spo2`].
 //!
 //! Each metric's personal baseline is the mean of up to [`BASELINE_NIGHTS`]
 //! earlier nights (causal, as upstream's `build_daily.py` does), and comes
@@ -31,6 +32,7 @@ use serde_json::Value;
 
 use crate::clock::{Clock, ClockRow};
 use crate::scores::Scores;
+use crate::spo2::{self as oxygen, Spo2};
 use crate::staging::{self, StageCache};
 
 /// Nights in a personal baseline (as upstream's `TRAIL`).
@@ -51,6 +53,7 @@ const TAG_PHASE_DATA: u8 = 0x5a;
 const TAG_HRV: u8 = 0x5d;
 const TAG_IBI: u8 = 0x60;
 const TAG_SPO2: u8 = 0x6f;
+const TAG_SPO2_RATIO: u8 = 0x8b;
 const TAG_SLEEP_TEMP: u8 = 0x75;
 const TAG_BEDTIME: u8 = 0x76;
 
@@ -139,6 +142,8 @@ pub struct Summary {
     /// Against the temperature baseline, in °C.
     pub temperature_deviation: Option<f64>,
     pub spo2_average: Option<f64>,
+    /// SpO2 dips an hour (an estimate, see [`crate::spo2`]).
+    pub breathing_dips_per_hour: Option<f64>,
     pub baselines: Baselines,
 }
 
@@ -158,6 +163,8 @@ pub struct Night {
     pub stages: Option<Stages>,
     /// The scores with their contributors (see [`crate::scores`]).
     pub scores: Scores,
+    /// The night's blood oxygen, when it has enough readings.
+    pub spo2: Option<Spo2>,
     /// Under their own key: flattened, they would collide with the summary's
     /// numbers of the same name.
     pub series: NightSeries,
@@ -260,6 +267,7 @@ impl Timeline {
             TAG_HRV,
             TAG_IBI,
             TAG_SPO2,
+            TAG_SPO2_RATIO,
             TAG_SLEEP_TEMP,
         ];
         let mut events = Vec::new();
@@ -398,7 +406,9 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
     let mut hrv = Series::default();
     let mut sleep_temp = Series::default();
     let mut temp = Series::default();
-    let mut spo2: Vec<Point> = Vec::new();
+    // Reading groups and every reading, by source: the ring's percentages, its ratios.
+    let mut percent: (Vec<oxygen::Group>, Vec<f64>) = Default::default();
+    let mut ratio: (Vec<oxygen::Group>, Vec<f64>) = Default::default();
     for e in events.iter().filter(in_window) {
         let t = e.unix.round() as i64;
         match e.tag {
@@ -441,12 +451,19 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
                     series.points.push((t, round2(m)));
                 }
             }
-            TAG_SPO2 => {
-                let p: Vec<f64> = numbers(&e.value, "spo2_percent")
-                    .filter(|p| (70.0..=100.0).contains(p))
-                    .collect();
+            TAG_SPO2 | TAG_SPO2_RATIO => {
+                let (p, into): (Vec<f64>, _) = if e.tag == TAG_SPO2 {
+                    let p = numbers(&e.value, "spo2_percent")
+                        .filter(|p| (70.0..=100.0).contains(p))
+                        .collect();
+                    (p, &mut percent)
+                } else {
+                    let p = numbers(&e.value, "r").filter_map(oxygen::percent).collect();
+                    (p, &mut ratio)
+                };
                 if let Some(m) = mean(p.iter().copied()) {
-                    spo2.push((t, m));
+                    into.0.push((t, m, p.len()));
+                    into.1.extend(p);
                 }
             }
             _ => {}
@@ -458,7 +475,16 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
     } else {
         sleep_temp
     };
-    let spo2 = bucket(&spo2, |v| mean(v.iter().copied()).unwrap_or(0.0));
+    let hours = (end - start) as f64 / 3600.0;
+    let (oxygen_source, (groups, values)) =
+        if percent.1.len() >= ratio.1.len() && !percent.1.is_empty() {
+            ("percent", percent)
+        } else {
+            ("ratio", ratio)
+        };
+    let points: Vec<Point> = groups.iter().map(|g| (g.0, g.1)).collect();
+    let spo2 = bucket(&points, |v| mean(v.iter().copied()).unwrap_or(0.0));
+    let spo2_detail = oxygen::summarize(oxygen_source, &groups, &values, spo2.min(), hours);
     let stages = stages(events, start, end, start_ds, end_ds);
 
     let mut night = Night {
@@ -481,11 +507,16 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
             hrv_average: hrv.mean().map(round1),
             temperature: temperature.mean().map(round2),
             temperature_deviation: None,
-            spo2_average: spo2.mean().map(round1),
+            spo2_average: spo2_detail
+                .as_ref()
+                .map(|s| s.average)
+                .or_else(|| spo2.mean().map(round1)),
+            breathing_dips_per_hour: spo2_detail.as_ref().map(|s| s.dips_per_hour),
             baselines: Baselines::default(),
         },
         stages: None,
         scores: Scores::default(),
+        spo2: spo2_detail,
         series: NightSeries {
             hr,
             hrv,
@@ -813,6 +844,7 @@ mod tests {
             [
                 "awake_s",
                 "baselines",
+                "breathing_dips_per_hour",
                 "deep_s",
                 "efficiency",
                 "end_unix",
@@ -826,6 +858,7 @@ mod tests {
                 "scores",
                 "series",
                 "sleep_score",
+                "spo2",
                 "spo2_average",
                 "stages",
                 "stages_source",
@@ -1062,6 +1095,41 @@ mod tests {
             (st.waso_s, st.rem_latency_s, st.longest_deep_s),
             (0, None, 0)
         );
+    }
+
+    #[test]
+    fn spo2_from_the_rings_ratios() {
+        let mut rows = vec![anchor(), bedtime(0, 8 * 3600)];
+        // A reading group every minute: r 0.6 is about 97.3 %; one dip.
+        for k in 0..480 {
+            let r = if (200..203).contains(&k) { 0.95 } else { 0.6 };
+            rows.push(ev(
+                k * 60,
+                TAG_SPO2_RATIO,
+                json!({ "r": [r, r, 0.0], "perfusion_index": [0.01, 0.01, 0.0] }),
+            ));
+        }
+        let n = &build(rows).nights[0];
+        let s = n.spo2.as_ref().expect("summarized");
+        assert_eq!(s.source, "ratio");
+        assert_eq!(s.readings, 960, "the empty readings left out");
+        assert_eq!(s.dips, 1);
+        assert_eq!(s.breathing, "few");
+        assert_eq!(s.average, 97.3, "{s:?}");
+        assert_eq!(n.summary.spo2_average, Some(s.average));
+        assert_eq!(n.summary.breathing_dips_per_hour, Some(0.1));
+        assert_eq!(n.series.spo2.points.len(), 96);
+    }
+
+    #[test]
+    fn the_rings_percentages_come_first() {
+        let mut rows = vec![anchor(), bedtime(0, 8 * 3600)];
+        for k in 0..60 {
+            rows.push(ev(k * 60, TAG_SPO2, json!({ "spo2_percent": [97] })));
+        }
+        rows.push(ev(30, TAG_SPO2_RATIO, json!({ "r": [0.9] })));
+        let n = &build(rows).nights[0];
+        assert_eq!(n.spo2.as_ref().unwrap().source, "percent");
     }
 
     #[test]

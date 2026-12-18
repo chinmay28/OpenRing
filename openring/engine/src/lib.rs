@@ -39,6 +39,7 @@ pub mod relay;
 pub mod ringops;
 pub mod scores;
 pub mod seal;
+pub mod spo2;
 pub mod staging;
 pub mod steps;
 pub mod sync;

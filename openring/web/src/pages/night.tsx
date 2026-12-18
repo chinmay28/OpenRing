@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { Night, NightList, Stages } from '../api.ts';
+import type { Night, NightList, Spo2, Stages } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { SCORES_NOTE, ScoreCard } from '../components/scores.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
@@ -97,6 +97,7 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
       )}
+      {n.spo2 && <OxygenCard night={n} spo2={n.spo2} />}
       {(n.scores.sleep || n.scores.readiness) && <p className="note">{SCORES_NOTE}</p>}
     </>
   );
@@ -183,6 +184,37 @@ function StageDetails(props: { stages: Stages }) {
   );
 }
 
+export const BREATHING = {
+  few: 'Few breathing dips',
+  some: 'Some breathing dips',
+  frequent: 'Frequent breathing dips',
+} as const;
+
+function OxygenCard(props: { night: Night; spo2: Spo2 }) {
+  const { night: n, spo2: o } = props;
+  return (
+    <div className="card">
+      <h2><span>Blood oxygen</span><span>{num(o.average, 1)}% average</span></h2>
+      {n.series.spo2.points.length > 1 && (
+        <TimeChart from={n.start_unix} to={n.end_unix} height={70}
+          lines={[{ points: n.series.spo2.points, color: 'var(--primary)', label: 'Blood oxygen' }]} />
+      )}
+      <div className="tiles">
+        <Tile label="Lowest" value={num(o.lowest, 1)} unit="%" />
+        <Tile label="Under 90%" value={`${num(o.below_90 * 100, 1)}%`} note="of readings" />
+        <Tile label="Breathing dips" value={num(o.dips_per_hour, 1)} unit="/h" note={BREATHING[o.breathing]} />
+      </div>
+      <p className="note">
+        {o.source === 'ratio'
+          ? "Converted from the ring's light ratios with upstream's calibration, so read it as an estimate. "
+          : "The ring's own readings. "}
+        A breathing dip is a fall of 3 points or more from the ten minutes before.
+        This is not a medical test and can't diagnose sleep apnea; if you often see frequent dips, talk to a doctor.
+      </p>
+    </div>
+  );
+}
+
 function Tile(props: { label: string; value: string; unit?: string; note?: string; good?: boolean | null }) {
   return (
     <div className="tile">
@@ -205,7 +237,7 @@ function Tiles(props: { night: Night }) {
         {...(hrv ? { note: `${signed(hrv.delta, 0)} vs usual`, good: hrv.higher } : {})} />
       <Tile label="Temperature" value={signed(n.temperature_deviation == null ? null : tempDelta(n.temperature_deviation))} unit={tempLabel()}
         {...(n.temperature_deviation == null && n.temperature != null ? { note: `${num(temp(n.temperature), 1)} ${tempLabel()}, no baseline yet` } : {})} />
-      {n.spo2_average != null && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}
+      {n.spo2_average != null && !n.spo2 && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}
       <Tile label="Time in bed" value={duration(n.time_in_bed_s)} />
     </div>
   );
