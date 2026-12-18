@@ -8,6 +8,7 @@ export const HEALTH_KINDS = [
   ['weight', 'Weight', 'for calories, and a trend'],
   ['distance', 'Distance', 'measured, where steps only estimate it'],
   ['calories', 'Active calories', 'a watch’s, beside the ring’s'],
+  ['vo2max', 'VO2 max', 'a watch’s measurement, in place of the estimate'],
 ] as const;
 
 export type HealthKind = (typeof HEALTH_KINDS)[number][0];

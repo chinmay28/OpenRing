@@ -47,6 +47,14 @@ class HealthBodyTest {
             HealthBody.hours(window, "distance", listOf(h to 1234.5, h + HOUR_MS to -3.0, h + 1 to 9.0)),
         )
         assertEquals(
+            "{\"from\":1764626400,\"to\":1764633601,\"vo2max\":[{\"time\":1764626460,\"value\":46.25}]}",
+            HealthBody.vo2max(window, listOf(
+                HealthBody.Vo2Max(h + 60_000, 46.249),
+                HealthBody.Vo2Max(h + 60_000, 400.0),
+                HealthBody.Vo2Max(h - 60_000, 40.0),
+            )),
+        )
+        assertEquals(
             "{\"from\":1764626400,\"to\":1764633601,\"active_kcal\":[]}",
             HealthBody.hours(window, "active_kcal", emptyList()),
         )

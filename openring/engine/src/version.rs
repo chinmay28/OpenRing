@@ -30,4 +30,6 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 ///    `longest_deep_s`).
 /// 8: sleep and readiness scores (`sleep_score`, `readiness_score` in
 ///    summaries; `scores` with their contributors in a night).
-pub const API_LEVEL: u32 = 8;
+/// 9: VO2 max (`/api/vo2max`), and Health Connect's VO2 max readings
+///    (`vo2max` in `/_engine/health`).
+pub const API_LEVEL: u32 = 9;

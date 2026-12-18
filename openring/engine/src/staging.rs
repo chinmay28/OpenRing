@@ -30,6 +30,7 @@ use serde_json::Value;
 
 use crate::clock::Clock;
 use crate::nights::EventRow;
+use crate::profile::Profile;
 
 /// The cache's file, beside the database.
 pub const FILE: &str = "sleep_stages.json";
@@ -37,7 +38,6 @@ pub const FILE: &str = "sleep_stages.json";
 const VERSION: u32 = 1;
 
 const TAG_TIME_SYNC: u8 = 0x42;
-const TAG_USER: u8 = 0x5c;
 const TAG_IBI: u8 = 0x60;
 const TAG_SLEEP_ACM: u8 = 0x72;
 const TAG_SLEEP_TEMP: u8 = 0x75;
@@ -199,23 +199,18 @@ pub fn lay(timestamps_ms: &[i64], labels: &[f32], start: i64, end: i64) -> Optio
 /// `[age, BMI, sex]` from the newest profile the ring holds (`0x5c`), as the
 /// stager takes them; unknowns as its sentinels (-1).
 pub fn scalars(rows: &[EventRow]) -> [f32; 3] {
-    let profile = rows
-        .iter()
-        .rev()
-        .filter(|r| r.1 == TAG_USER)
-        .find_map(|r| serde_json::from_str::<Value>(&r.2).ok());
-    let Some(p) = profile else {
+    let Some(p) = Profile::latest(rows) else {
         return [-1.0, -1.0, -1.0];
     };
-    let num = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    let sex = match p.get("sex_code").and_then(Value::as_i64) {
-        Some(0) => 'M',
-        Some(1) => 'F',
-        _ => '?',
-    };
-    let age = num("age_years");
-    let mut s = events::profile_scalars(age, num("height_cm") / 100.0, num("weight_kg"), sex);
-    if age <= 0.0 {
+    let sex = p.sex.unwrap_or('?');
+    let height_m = p.height_cm.unwrap_or(0.0) / 100.0;
+    let mut s = events::profile_scalars(
+        p.age.unwrap_or(0.0),
+        height_m,
+        p.weight_kg.unwrap_or(0.0),
+        sex,
+    );
+    if p.age.is_none() {
         s[0] = -1.0;
     }
     s
@@ -335,6 +330,8 @@ pub fn stage_pending(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const TAG_USER: u8 = 0x5c;
 
     #[test]
     fn labels_are_laid_from_the_nights_start() {

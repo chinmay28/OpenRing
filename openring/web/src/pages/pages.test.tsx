@@ -141,6 +141,26 @@ describe('Night', () => {
 });
 
 describe('Trends', () => {
+  it('shows VO2 max, estimated or measured', async () => {
+    const api = new FakeApi();
+    show(api, '/trends');
+    expect(await screen.findByText('48.2 ml/kg/min')).toBeInTheDocument();
+    expect(screen.getByText(/High for your age \(typical 38.5\) · estimated/)).toBeInTheDocument();
+    expect(screen.getByText(/median of 3 nights/)).toBeInTheDocument();
+    cleanupNative();
+    api.vo2 = { ...api.vo2, current: { value: 51, source: 'measured', time: T0 } };
+    show(api, '/trends');
+    expect(await screen.findByText(/· measured/)).toBeInTheDocument();
+    expect(screen.getByText(/The estimate is 48.2/)).toBeInTheDocument();
+  });
+
+  it('says why there is no VO2 max', async () => {
+    const api = new FakeApi();
+    api.vo2 = { ...api.vo2, current: null, estimate: null, estimates: [], typical: null, level: null, missing: 'age' };
+    show(api, '/trends');
+    expect(await screen.findByText(/profile has no age/)).toBeInTheDocument();
+  });
+
   it('averages the stages of the nights that have them', () => {
     const none = summary(2, { stages_source: null, deep_s: null, light_s: null, rem_s: null, awake_s: null });
     const est = summary(1, { stages_source: 'estimated', deep_s: 3600, light_s: 3600, rem_s: 3600, awake_s: 0 });
@@ -706,12 +726,12 @@ describe('Health Connect joined with the ring', () => {
     }, async () => {
       show(new FakeApi(), '/settings');
       expect(await screen.findByText('Workouts')).toBeInTheDocument();
-      expect(screen.getAllByText('Not allowed')).toHaveLength(4);
+      expect(screen.getAllByText('Not allowed')).toHaveLength(5);
       await userEvent.click(screen.getByRole('button', { name: 'Allow the rest' }));
       expect(asked).toBe(1);
-      access = '{"steps":true,"workouts":true,"weight":true,"distance":true,"calories":true}';
+      access = '{"steps":true,"workouts":true,"weight":true,"distance":true,"calories":true,"vo2max":true}';
       act(() => { window.dispatchEvent(new Event('openring-native')); });
-      expect(await screen.findAllByText('Allowed')).toHaveLength(5);
+      expect(await screen.findAllByText('Allowed')).toHaveLength(6);
       expect(screen.queryByRole('button', { name: 'Allow the rest' })).toBeNull();
     });
   });

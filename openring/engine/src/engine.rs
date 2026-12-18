@@ -325,6 +325,28 @@ impl Engine {
         })
     }
 
+    /// VO2 max: Health Connect's measurement when fresh, else the estimate
+    /// from resting heart rate and the ring profile's age.
+    pub async fn vo2max(&self) -> Result<crate::vo2max::Vo2Max, String> {
+        let nights = self.nights().await?;
+        let inner = self.inner.clone();
+        let profile =
+            tokio::task::spawn_blocking(move || inner.analysis.profile(&inner.data.db_path()))
+                .await
+                .map_err(|e| format!("analysis thread: {e}"))??;
+        let health = self.health().map_err(|e| e.to_string())?;
+        let summaries: Vec<_> = nights.nights.iter().map(|n| n.summary.clone()).collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        Ok(crate::vo2max::compute(
+            &summaries,
+            profile.as_ref(),
+            &health.vo2max,
+            now,
+        ))
+    }
+
     /// What Health Connect sent, beyond steps.
     pub fn health(&self) -> std::io::Result<crate::health::HealthData> {
         Ok(self

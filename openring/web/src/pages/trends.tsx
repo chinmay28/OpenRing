@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import type { Body, Summary, Weight } from '../api.ts';
+import type { Body, Summary, Vo2Max, Weight } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Bars, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
 import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 import { stepsByDay } from './activity.tsx';
-import { duration, num, percent, signed } from '../format.ts';
+import { day, duration, num, percent, signed } from '../format.ts';
 import { tempDelta, tempLabel } from '../units.ts';
 
 export const RANGES = [
@@ -95,6 +95,50 @@ export function recentWeights(weights: Weight[], days: number): Weight[] {
   return weights.filter((w) => w.time > newest.time - days * 86_400);
 }
 
+export const VO2_LEVEL: Record<NonNullable<Vo2Max['level']>, string> = {
+  low: 'Low', below_average: 'Below average', average: 'Average', above_average: 'Above average', high: 'High',
+};
+
+/** VO2 max: the current value, how it compares, and its trend over the range. */
+export function Vo2Card(props: { vo2: Vo2Max; days: number }) {
+  const v = props.vo2;
+  const newest = v.estimates[v.estimates.length - 1]?.[0] ?? 0;
+  const from = Number.isFinite(props.days) ? newest - props.days * 86_400 : -Infinity;
+  const points = v.estimates.filter(([t]) => t > from);
+  const measured = v.measured.filter((m) => m.time > from);
+  return (
+    <div className="card">
+      <h2><span>VO2 max</span><span>{v.current ? `${num(v.current.value, 1)} ml/kg/min` : ''}</span></h2>
+      {v.current ? (
+        <p className="sub">
+          {v.level ? `${VO2_LEVEL[v.level]} for your age` : ''}
+          {v.typical != null ? ` (typical ${num(v.typical, 1)})` : ''}
+          {v.current.source === 'measured' ? ` · measured ${day(v.current.time)}` : ' · estimated'}
+        </p>
+      ) : (
+        <p className="sub">
+          {v.missing === 'age'
+            ? 'No estimate: the ring’s profile has no age. A watch’s measurement shows here once Health Connect shares it (Settings).'
+            : 'No estimate yet: it needs three nights with a resting heart rate.'}
+        </p>
+      )}
+      {points.length > 1 && (
+        <TimeChart from={points[0]![0]} to={points[points.length - 1]![0]}
+          lines={[{ points, color: 'var(--rem)', label: 'VO2 max estimate' },
+            ...(measured.length ? [{ points: measured.map((m) => [m.time, m.value] as [number, number]), color: 'var(--primary)', label: 'VO2 max measured' }] : [])]} />
+      )}
+      {v.estimate && (
+        <p className="note">
+          Estimated from your resting heart rate ({num(v.estimate.resting_hr)} bpm, the median of {v.estimate.nights} nights)
+          and the age in the ring’s profile ({num(v.estimate.age)}): 15.3 × maximum heart rate ({num(v.estimate.hr_max)}) ÷ resting.
+          A population formula, often 10–15% off for one person: better for its trend than as one number.
+          {v.current?.source === 'measured' ? ` The estimate is ${num(v.estimate.value, 1)}.` : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Weight over the range: Health Connect's measurements; the ring profile's beside them. */
 function WeightCard(props: { body: Body; days: number }) {
   const ws = recentWeights(props.body.weights, props.days);
@@ -147,6 +191,7 @@ export function TrendsPage() {
   const [list] = useLoad(() => api.nights(), []);
   const [range, setRange] = useState<number>(30);
   const [body] = useLoad(() => api.body(), []);
+  const [vo2] = useLoad(() => api.vo2max(), []);
   if (list.state !== 'ready') return <Page title="Trends"><Pending loaded={list} /></Page>;
   const nights = lastDays(list.data.nights, range);
   const newest = nights[nights.length - 1];
@@ -176,6 +221,7 @@ export function TrendsPage() {
         );
       })}
       <StepsCard days={range} />
+      {vo2.state === 'ready' && <Vo2Card vo2={vo2.data} days={range} />}
       {body.state === 'ready' && <WeightCard body={body.data} days={range} />}
     </Page>
   );
