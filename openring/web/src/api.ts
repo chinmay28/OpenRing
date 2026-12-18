@@ -176,6 +176,23 @@ export interface Activity {
 
 /** `GET /api/body`: weights over time. */
 export interface Weight { time: number; kg: number }
+/** `GET /api/vo2max` (`engine/src/vo2max.rs`), ml/kg/min. */
+export interface Vo2Reading { time: number; value: number }
+export interface Vo2Max {
+  /** A fresh measurement (Health Connect) when there is one, else the estimate. */
+  current: { value: number; source: 'measured' | 'estimate'; time: number } | null;
+  /** From resting heart rate and the ring profile's age. */
+  estimate: { value: number; resting_hr: number; nights: number; hr_max: number; age: number } | null;
+  /** The estimate night by night, oldest first. */
+  estimates: Point[];
+  measured: Vo2Reading[];
+  /** The middle of the range for the profile's age (and sex). */
+  typical: number | null;
+  level: 'low' | 'below_average' | 'average' | 'above_average' | 'high' | null;
+  /** Why there's no estimate. */
+  missing: 'age' | 'nights' | null;
+}
+
 export interface Body {
   /** Measured (Health Connect), oldest first. */
   weights: Weight[];
@@ -256,7 +273,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 8;
+export const API_LEVEL = 9;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -275,6 +292,7 @@ export interface Api {
   exportData(): Promise<Export>;
   activity(): Promise<Activity>;
   body(): Promise<Body>;
+  vo2max(): Promise<Vo2Max>;
   features(): Promise<Features>;
   readFeatures(): Promise<Features>;
   setFeatures(changes: { id: number; on: boolean }[]): Promise<Features>;
@@ -322,6 +340,7 @@ export function httpApi(
     exportData: () => call('POST', '/api/data/export'),
     activity: () => call('GET', '/api/activity'),
     body: () => call('GET', '/api/body'),
+    vo2max: () => call('GET', '/api/vo2max'),
     features: () => call('GET', '/api/ring/features'),
     readFeatures: () => call('POST', '/api/ring/features/read'),
     setFeatures: (changes) => call('PATCH', '/api/ring/features', { changes }),

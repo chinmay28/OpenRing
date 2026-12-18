@@ -5,6 +5,12 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- VO2 max on Trends: estimated from your resting heart rate and the age in
+  the ring's profile (the heart-rate ratio method), with how it compares
+  for your age; a watch's measurement from Health Connect, when there is
+  a recent one, is shown in its place (offered in Settings, never asked on
+  update). API level 9.
+
 - Sleep and readiness scores, 0–100, on the Night page (open one to see its
   parts) and on Trends. The parts and their weights are the ones recovered
   from Oura's scores; how each part is scored is Open Ring's own, so the

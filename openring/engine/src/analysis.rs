@@ -19,6 +19,7 @@ use crate::activity::Activity;
 use crate::events::{EventLog, RECENT};
 use crate::localtime;
 use crate::nights::{ring_clock, Timeline};
+use crate::profile::Profile;
 use crate::scores;
 use crate::staging::{self, StageCache};
 
@@ -39,6 +40,8 @@ pub struct Analyzed {
     pub timeline: Arc<Timeline>,
     pub events: Arc<EventLog>,
     pub activity: Arc<Activity>,
+    /// The ring's newest profile.
+    pub profile: Option<Profile>,
 }
 
 impl Analysis {
@@ -51,6 +54,11 @@ impl Analysis {
     /// The event log of the database at `db`. Blocking, as [`Self::timeline`].
     pub fn events(&self, db: &Path) -> Result<Arc<EventLog>, String> {
         Ok(self.analyzed(db)?.events.clone())
+    }
+
+    /// The ring's newest profile. Blocking, as [`Self::timeline`].
+    pub fn profile(&self, db: &Path) -> Result<Option<Profile>, String> {
+        Ok(self.analyzed(db)?.profile)
     }
 
     /// Activity in the database at `db`. Blocking, as [`Self::timeline`].
@@ -81,6 +89,7 @@ impl Analysis {
             timeline: Arc::new(timeline),
             events: Arc::new(EventLog::build(&rows, RECENT)),
             activity: Arc::new(activity),
+            profile: Profile::latest(&rows),
         });
         // Only a database we could fingerprint is cached; anything else (an
         // older schema) is rebuilt every time rather than served stale.

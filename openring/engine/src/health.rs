@@ -10,7 +10,8 @@
 //! - **workouts** (exercise sessions, from a watch or a phone app): their
 //!   kind is a real label, where the ring's is an estimate;
 //! - **weights**: measured, so calories can use them;
-//! - **distance** and **active calories**, by the hour.
+//! - **distance** and **active calories**, by the hour;
+//! - **VO2 max** a watch or a fitness app measured (ml/kg/min).
 //!
 //! Pure. Activity joins it with the ring's data ([`crate::activity`]).
 
@@ -46,6 +47,13 @@ pub struct Weight {
     pub kg: f64,
 }
 
+/// A VO2 max a watch or an app measured, ml/kg/min.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vo2Reading {
+    pub time: i64,
+    pub value: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct HourValue {
     pub start: i64,
@@ -67,6 +75,8 @@ pub struct HealthUpdate {
     /// Kilocalories by the hour.
     #[serde(default)]
     pub active_kcal: Option<Vec<HourValue>>,
+    #[serde(default)]
+    pub vo2max: Option<Vec<Vo2Reading>>,
 }
 
 /// Everything kept. Every field defaults, so a file from an older build
@@ -81,6 +91,8 @@ pub struct HealthData {
     pub distance: BTreeMap<i64, f64>,
     #[serde(default)]
     pub active_kcal: BTreeMap<i64, f64>,
+    #[serde(default)]
+    pub vo2max: Vec<Vo2Reading>,
 }
 
 impl HealthData {
@@ -98,6 +110,12 @@ impl HealthData {
             self.weights.retain(|w| !inside(w.time));
             self.weights.extend(ws.iter().copied());
             self.weights.sort_by_key(|w| w.time);
+        }
+        if let Some(vs) = &u.vo2max {
+            self.vo2max.retain(|v| !inside(v.time));
+            self.vo2max.extend(vs.iter().copied());
+            self.vo2max.sort_by_key(|v| v.time);
+            self.vo2max.dedup();
         }
         for (kept, sent) in [
             (&mut self.distance, &u.distance),
@@ -118,6 +136,7 @@ impl HealthData {
         let newest = [
             self.workouts.last().map(|w| w.start),
             self.weights.last().map(|w| w.time),
+            self.vo2max.last().map(|v| v.time),
         ]
         .into_iter()
         .flatten()
@@ -125,6 +144,7 @@ impl HealthData {
         if let Some(n) = newest {
             self.workouts.retain(|w| w.start > n - KEEP_RECORDS_S);
             self.weights.retain(|w| w.time > n - KEEP_RECORDS_S);
+            self.vo2max.retain(|v| v.time > n - KEEP_RECORDS_S);
         }
         for hours in [&mut self.distance, &mut self.active_kcal] {
             if let Some(&n) = hours.keys().next_back() {
@@ -163,6 +183,11 @@ fn validate(u: &HealthUpdate) -> Result<(), String> {
     for w in u.weights.iter().flatten() {
         if !(20.0..=400.0).contains(&w.kg) {
             return Err(format!("{} kg is not a weight", w.kg));
+        }
+    }
+    for v in u.vo2max.iter().flatten() {
+        if !(10.0..=100.0).contains(&v.value) {
+            return Err(format!("{} ml/kg/min is not a VO2 max", v.value));
         }
     }
     for (what, max) in [("distance", 100_000.0), ("active_kcal", 10_000.0)] {
@@ -233,6 +258,21 @@ mod tests {
         );
         assert_eq!(d.latest_weight(), Some(Weight { time: H, kg: 80.0 }));
         assert_eq!(d.distance.get(&H), Some(&4000.0));
+
+        let mut v = update(H, H + 10 * HOUR_S);
+        v.vo2max = Some(vec![Vo2Reading {
+            time: H + 60,
+            value: 46.5,
+        }]);
+        d.merge(&v).unwrap();
+        assert_eq!(
+            d.vo2max,
+            vec![Vo2Reading {
+                time: H + 60,
+                value: 46.5
+            }]
+        );
+        assert_eq!(d.workouts.len(), 1, "a VO2 max alone leaves workouts be");
     }
 
     #[test]
@@ -267,6 +307,13 @@ mod tests {
             },
             HealthUpdate {
                 weights: Some(vec![Weight { time: H, kg: 4.0 }]),
+                ..update(H, H + 1)
+            },
+            HealthUpdate {
+                vo2max: Some(vec![Vo2Reading {
+                    time: H,
+                    value: 250.0,
+                }]),
                 ..update(H, H + 1)
             },
             HealthUpdate {

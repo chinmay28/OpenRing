@@ -11,6 +11,7 @@ import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -42,7 +43,8 @@ object HealthSteps {
         WORKOUTS("workouts", ExerciseSessionRecord::class),
         WEIGHT("weight", WeightRecord::class),
         DISTANCE("distance", DistanceRecord::class),
-        CALORIES("calories", ActiveCaloriesBurnedRecord::class);
+        CALORIES("calories", ActiveCaloriesBurnedRecord::class),
+        VO2MAX("vo2max", Vo2MaxRecord::class);
 
         val permission: String get() = HealthPermission.getReadPermission(record)
         val lastRead: String get() = if (this == STEPS) LAST_READ else "health_${key}_read_ms"
@@ -114,7 +116,7 @@ object HealthSteps {
         val hc = client(context)
         val now = System.currentTimeMillis()
         val last = prefs(context).getLong(kind.lastRead, -1).takeIf { it >= 0 }
-        val records = kind == Kind.WORKOUTS || kind == Kind.WEIGHT
+        val records = kind == Kind.WORKOUTS || kind == Kind.WEIGHT || kind == Kind.VO2MAX
         val window = if (kind == Kind.STEPS) PhoneSteps.window(now, last) else HealthBody.window(now, last, records)
         val range = TimeRangeFilter.between(Instant.ofEpochMilli(window.fromMs), Instant.ofEpochMilli(window.toMs))
         val body = runBlocking {
@@ -132,6 +134,9 @@ object HealthSteps {
                 })
                 Kind.WEIGHT -> HealthBody.weights(window, all(hc, WeightRecord::class, range).map {
                     HealthBody.Weight(it.time.toEpochMilli(), it.weight.inKilograms)
+                })
+                Kind.VO2MAX -> HealthBody.vo2max(window, all(hc, Vo2MaxRecord::class, range).map {
+                    HealthBody.Vo2Max(it.time.toEpochMilli(), it.vo2MillilitersPerMinuteKilogram)
                 })
             }
         }

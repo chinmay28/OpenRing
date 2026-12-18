@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 8);
+    assert_eq!(body["api_level"], 9);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -774,6 +774,40 @@ async fn health_connect_joins_activity_and_body() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, a) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
     assert_eq!(a["sessions"], json!([]), "forgotten");
+}
+
+#[tokio::test]
+async fn vo2max_from_a_watch_or_not_yet() {
+    let app = app();
+    let (status, v) = call(&app, As::Page, Method::GET, "/api/vo2max", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        v,
+        json!({
+            "current": null, "estimate": null, "estimates": [], "measured": [],
+            "typical": null, "level": null, "missing": "age"
+        })
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let update = json!({ "from": now - 86_400, "to": now + 1, "vo2max": [{ "time": now - 60, "value": 44.5 }] });
+    let (status, body) = call(
+        &app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/health",
+        Some(update),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, v) = call(&app, As::Page, Method::GET, "/api/vo2max", None).await;
+    assert_eq!(
+        v["current"],
+        json!({ "value": 44.5, "source": "measured", "time": now - 60 })
+    );
+    assert_eq!(v["measured"], json!([{ "time": now - 60, "value": 44.5 }]));
 }
 
 #[tokio::test]

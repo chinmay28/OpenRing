@@ -10,6 +10,7 @@ package io.github.chinmay28.openring.core
 object HealthBody {
     data class Workout(val startMs: Long, val endMs: Long, val exerciseType: Int, val title: String?)
     data class Weight(val timeMs: Long, val kg: Double)
+    data class Vo2Max(val timeMs: Long, val value: Double)
 
     /** How far back a kind's first read goes: hourly totals as the phone's steps, records a year. */
     const val FIRST_DAYS_HOURLY = PhoneSteps.FIRST_DAYS
@@ -104,6 +105,12 @@ object HealthBody {
     fun weights(window: PhoneSteps.Window, weights: List<Weight>): String = update(window,
         "weights", weights.filter { it.kg in 20.0..400.0 && it.timeMs in window }.joinToString(",", "[", "]") { w ->
             "{\"time\":${w.timeMs / 1000},\"kg\":${num(w.kg)}}"
+        })
+
+    /** VO2 max a watch or an app measured, ml/kg/min; what the engine refuses is left out. */
+    fun vo2max(window: PhoneSteps.Window, readings: List<Vo2Max>): String = update(window,
+        "vo2max", readings.filter { it.value in 10.0..100.0 && it.timeMs in window }.joinToString(",", "[", "]") { v ->
+            "{\"time\":${v.timeMs / 1000},\"value\":${num(v.value)}}"
         })
 
     /** `key` is `distance` (metres) or `active_kcal`; hours as (start ms, value). */

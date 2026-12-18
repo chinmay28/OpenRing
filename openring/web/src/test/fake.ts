@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Activity, Api, Body, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, Body, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -124,7 +124,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 8;
+  apiLevel = 9;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -154,6 +154,16 @@ export class FakeApi implements Api {
   async activity() { this.calls.push('activity'); return this.act; }
   bodyData: Body = { weights: [], ring_weight: null };
   async body() { this.calls.push('body'); return this.bodyData; }
+  vo2: Vo2Max = {
+    current: { value: 48.2, source: 'estimate', time: T0 + 2 * DAY },
+    estimate: { value: 48.2, resting_hr: 52, nights: 3, hr_max: 180, age: 40 },
+    estimates: [[T0 + 2 * DAY, 48.2]],
+    measured: [],
+    typical: 38.5,
+    level: 'high',
+    missing: null,
+  };
+  async vo2max() { this.calls.push('vo2max'); return this.vo2; }
   feats: Features = { read_unix: null, features: [] };
   onRing: Features = features();
   async features() { this.calls.push('features'); return this.feats; }
