@@ -53,6 +53,12 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
         readTimeoutMillis = 60_000,
     )
 
+    /** The phone's hours of steps, a [PhoneSteps.body]: 204, 400 for an hour that isn't one. */
+    fun putPhoneSteps(body: String): Reply = request("PUT", "/_engine/phone-steps", body)
+
+    /** Forget the phone's steps (sharing turned off): 204. */
+    fun deletePhoneSteps(): Reply = request("DELETE", "/_engine/phone-steps")
+
     private fun request(method: String, path: String, body: String? = null, readTimeoutMillis: Int = 30_000): Reply {
         val conn = URI(endpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {

@@ -18,7 +18,20 @@ export interface Native {
   appMode?(): string;
   /** Switch between the phone and the server (asks for a server if none is saved). */
   switchMode?(): void;
+  /**
+   * Whether the phone's step count is shared from Health Connect:
+   * `unavailable` (no Health Connect), `off` or `on`.
+   */
+  phoneSteps?(): string;
+  /**
+   * Share it (asks Health Connect's permission first) or stop. The shell
+   * fires `openring-native` on `window` once it has changed.
+   */
+  setPhoneSteps?(on: boolean): void;
 }
+
+/** The event the shell fires on `window` when something it holds changed. */
+export const NATIVE_EVENT = 'openring-native';
 
 export function native(): Native | null {
   return (globalThis as { OpenRingNative?: Native }).OpenRingNative ?? null;

@@ -1,4 +1,4 @@
-//! The nights and the event log, computed from the database once per change.
+//! The nights, the event log and activity, computed from the database once per change.
 //!
 //! [`Timeline::build`] reads every event, which is cheap next to a sync but
 //! not next to a page load; this keeps the last result and rebuilds only when
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use oura_store::Store;
 
+use crate::activity::Activity;
 use crate::events::{EventLog, RECENT};
 use crate::nights::Timeline;
 
@@ -23,6 +24,7 @@ pub struct Analysis {
 pub struct Analyzed {
     pub timeline: Arc<Timeline>,
     pub events: Arc<EventLog>,
+    pub activity: Arc<Activity>,
 }
 
 impl Analysis {
@@ -35,6 +37,11 @@ impl Analysis {
     /// The event log of the database at `db`. Blocking, as [`Self::timeline`].
     pub fn events(&self, db: &Path) -> Result<Arc<EventLog>, String> {
         Ok(self.analyzed(db)?.events.clone())
+    }
+
+    /// Activity in the database at `db`. Blocking, as [`Self::timeline`].
+    pub fn activity(&self, db: &Path) -> Result<Arc<Activity>, String> {
+        Ok(self.analyzed(db)?.activity.clone())
     }
 
     fn analyzed(&self, db: &Path) -> Result<Arc<Analyzed>, String> {
@@ -53,6 +60,7 @@ impl Analysis {
         let analyzed = Arc::new(Analyzed {
             timeline: Arc::new(Timeline::build(&rows)),
             events: Arc::new(EventLog::build(&rows, RECENT)),
+            activity: Arc::new(Activity::build(&rows)),
         });
         // Only a database we could fingerprint is cached; anything else (an
         // older schema) is rebuilt every time rather than served stale.

@@ -51,6 +51,19 @@ class EngineClientTest {
     }
 
     @Test
+    fun sendsAndForgetsThePhonesSteps() {
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(204))
+        val body = PhoneSteps.body(listOf(1_764_626_400_000L to 12L))
+        assertTrue(client.putPhoneSteps(body).ok)
+        assertTrue(client.deletePhoneSteps().ok)
+        val put = server.takeRequest()
+        assertEquals("PUT /_engine/phone-steps", "${put.method} ${put.path}")
+        assertEquals(body, put.body.readUtf8())
+        assertEquals("DELETE /_engine/phone-steps", server.takeRequest().let { "${it.method} ${it.path}" })
+    }
+
+    @Test
     fun stringsAreEscaped() {
         assertEquals("\"a\\\"b\\\\c\\u000a\"", EngineClient.json("a\"b\\c\n"))
     }

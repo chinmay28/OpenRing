@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Api, Beat, EventLog, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -56,6 +56,40 @@ export function ring(over: Partial<RingSummary> = {}): RingSummary {
   };
 }
 
+/** A day with a morning walk the ring caught and an evening run found from movement. */
+export function activity(over: Partial<Activity> = {}): Activity {
+  const day = T0 + 9 * 3600; // 2 Dec 2025, 08:00 UTC
+  const buckets = Array.from({ length: 8 }, (_, i) => ({
+    start: day + i * 900, worn_s: 900, light_s: 300, moderate_s: i < 2 ? 600 : 0, vigorous_s: i === 7 ? 600 : 0,
+    met_minutes: 40, active_kcal: 25,
+  }));
+  return {
+    bin_seconds: 60, buckets,
+    sessions: [
+      { start: day + 6300, end: day + 8100, source: 'movement', looks_like: 'running', mean_met: 9.1, peak_met: 11,
+        hr_average: 152, hr_peak: 171, active_kcal: 310 },
+      { start: day, end: day + 1800, source: 'ring', looks_like: 'walking', mean_met: 3.8, peak_met: 4.4,
+        hr_average: 101, hr_peak: 118, active_kcal: 95 },
+    ],
+    weight_kg: 75, undated: 0,
+    steps: { estimated: true, sources: ['motion', 'met', 'phone'], stored_events: 12, hours: [
+      { start: day, motion: 2400, met: 3000, phone: 3300, steps: 2900 },
+      { start: day + 3600, motion: 300, met: 0, phone: null, steps: 150 },
+    ] },
+    ...over,
+  };
+}
+
+export function features(): Features {
+  return { read_unix: T0, features: [
+    { id: 2, name: 'Daytime heart rate', mode: 1, on: true },
+    { id: 11, name: 'Step motion (real steps)', mode: 0, on: false },
+    { id: 3, name: 'Exercise heart rate', mode: 0, on: false },
+    { id: 4, name: 'Blood oxygen (SpO2)', mode: 1, on: true },
+    { id: 8, name: 'Resting heart rate', mode: null, on: null },
+  ] };
+}
+
 export class FakeApi implements Api {
   list: NightList = { nights: [summary(0), summary(1), summary(2)], undated_nights: 0,
     available: { stages: 'ring', hr: true, hrv: true, temperature: true, spo2: true } };
@@ -63,7 +97,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 4;
+  apiLevel = 5;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -89,6 +123,29 @@ export class FakeApi implements Api {
     if (!this.exported) throw new ApiError(404, 'nothing to export yet: sync the ring first');
     return this.exported;
   }
+  act: Activity = activity();
+  async activity() { this.calls.push('activity'); return this.act; }
+  feats: Features = { read_unix: null, features: [] };
+  onRing: Features = features();
+  async features() { this.calls.push('features'); return this.feats; }
+  async readFeatures() { this.calls.push('readFeatures'); this.feats = this.onRing; return this.feats; }
+  async setFeatures(changes: { id: number; on: boolean }[]) {
+    this.calls.push(`setFeatures ${changes.map((c) => `${c.id}=${c.on}`).join(',')}`);
+    this.onRing = { ...this.onRing, features: this.onRing.features.map((f) => {
+      const c = changes.find((x) => x.id === f.id);
+      return c ? { ...f, on: c.on, mode: c.on ? 1 : 0 } : f;
+    }) };
+    this.feats = this.onRing;
+    return this.feats;
+  }
+  resets: string[] = [];
+  async factoryReset(confirm: string) {
+    this.resets.push(confirm);
+    if (confirm.toUpperCase() !== 'RNGTEST1' && !'RNGTEST1'.endsWith(confirm.toUpperCase())) {
+      throw new ApiError(400, "type the ring's serial (RNGTEST1) to confirm");
+    }
+  }
+  async redecode() { this.calls.push('redecode'); return { decoded: 838, total: 840 }; }
   async events() { this.calls.push('events'); return this.log; }
   async homeapi() { this.calls.push('homeapi'); return this.home; }
   async setHomeapi(c: HomeApiConfig) {

@@ -3,6 +3,7 @@ import type { Summary } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Bars } from '../components/charts.tsx';
 import { duration, num, signed } from '../format.ts';
+import { tempDelta, tempLabel } from '../units.ts';
 
 export const RANGES = [
   ['7', 7],
@@ -39,7 +40,7 @@ const METRICS: Metric[] = [
   { label: 'HRV', value: (n) => n.hrv_average, baseline: (n) => n.baselines.hrv_average?.mean ?? null,
     show: (v) => `${num(v)} ms`, color: 'var(--primary)' },
   { label: 'Temperature vs usual', value: (n) => n.temperature_deviation, baseline: () => 0,
-    show: (v) => `${signed(v)} °C`, color: 'var(--warm)' },
+    show: (v) => `${signed(v == null ? null : tempDelta(v))} ${tempLabel()}`, color: 'var(--warm)' },
   { label: 'Sleep', value: (n) => n.total_sleep_s ?? n.time_in_bed_s,
     baseline: (n) => n.baselines.total_sleep_s?.mean ?? null, show: duration, color: 'var(--light)' },
 ];

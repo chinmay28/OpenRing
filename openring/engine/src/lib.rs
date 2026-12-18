@@ -15,6 +15,7 @@
 //! - [`engine`]: all of it composed; [`api`] and [`gate`]: HTTP over it; [`web`]: the client
 //! - [`launcher`]: the contract with the process that starts the engine; [`token`]: the desktop server's
 
+pub mod activity;
 pub mod analysis;
 pub mod api;
 pub mod clock;
@@ -32,7 +33,9 @@ pub mod live;
 pub mod nights;
 pub mod pair;
 pub mod relay;
+pub mod ringops;
 pub mod seal;
+pub mod steps;
 pub mod sync;
 pub mod token;
 pub mod version;

@@ -248,7 +248,16 @@ ever committed (upstream's `.gitignore` already covers it).
    the phone (`AppMode`, `ModeStore`); Settings and the error screen switch
    back. Switching moves no data. The licence check (`licenses/`, Go) and
    the third-party notices; the CLA. Tried on a Ring 4.
-5. Scores, as upstream ports them: upstream computes them only in its Python
+5. **Activity and the ring's settings** (done): the Activity tab from the
+   ring's MET levels and its own workout detection (`activity`), the
+   measurements switches and Ring → Advanced (`ringops`), °C/°F. Workout
+   names are estimates: Oura names workouts with a cloud model. Steps are
+   estimates too (`steps`): nothing decodes the ring's step count, so each
+   hour averages the estimates it has: the ring's motion records (gait
+   cadences after sbilling/cracked-oura), its MET levels (rates after
+   Th0rgal/open_health) and, when shared, the phone's count from Health
+   Connect (`HealthSteps`, `PUT /_engine/phone-steps`).
+6. Scores, as upstream ports them: upstream computes them only in its Python
    tools, against a personal calibration, so the Night page says so for now.
 
 ## 10. HomeAPI

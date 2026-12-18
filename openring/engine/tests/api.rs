@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 4);
+    assert_eq!(body["api_level"], 5);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -630,4 +630,227 @@ async fn the_shell_pairs_a_reset_ring() {
         call(&app, As::Page, Method::GET, "/api/ring", None).await.1["has_key"],
         json!(true)
     );
+}
+
+async fn set_up_ring(app: &App) {
+    call(
+        app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/ring",
+        Some(json!({ "address": "AA" })),
+    )
+    .await;
+    call(
+        app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/key",
+        Some(json!({ "key": "4431967d8bacc2659743142b68391d9a" })),
+    )
+    .await;
+}
+
+async fn sync_to_end(app: &App) {
+    let (status, _) = call(app, As::Page, Method::POST, "/api/ring/sync", None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    for _ in 0..200 {
+        let sync = call(app, As::Page, Method::GET, "/api/ring/sync", None)
+            .await
+            .1;
+        if sync["state"] != "running" {
+            assert_eq!(sync["state"], "succeeded", "{sync}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the sync didn't end");
+}
+
+#[tokio::test]
+async fn activity_says_what_it_has_and_steps_are_estimates() {
+    let app = app();
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "bin_seconds": 0, "buckets": [], "sessions": [], "weight_kg": null,
+            "steps": { "estimated": true, "sources": [], "hours": [], "stored_events": 0 },
+            "undated": 0
+        })
+    );
+    let (status, _) = call(&app, As::Stranger, Method::GET, "/api/activity", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_phones_steps_are_the_shells_to_send_and_join_activity() {
+    let app = app();
+    let hours = json!({ "hours": [
+        { "start": 1_764_630_000, "steps": 1200 },
+        { "start": 1_764_630_000 + 3600, "steps": 40 }
+    ]});
+    let path = "/_engine/phone-steps";
+    let (status, _) = call(&app, As::Page, Method::PUT, path, Some(hours.clone())).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the page can't write them"
+    );
+    let (status, body) = call(&app, As::Shell, Method::PUT, path, Some(hours)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    let steps = &body["steps"];
+    assert_eq!(steps["sources"], json!(["phone"]));
+    assert_eq!(
+        steps["hours"][0],
+        json!({ "start": 1_764_630_000,
+                "motion": null, "met": null, "phone": 1200, "steps": 1200 })
+    );
+    assert_eq!(steps["hours"].as_array().unwrap().len(), 2);
+
+    let bad = json!({ "hours": [{ "start": 1_764_630_001, "steps": 5 }] });
+    let (status, _) = call(&app, As::Shell, Method::PUT, path, Some(bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "not the start of an hour");
+    let (status, _) = call(&app, As::Shell, Method::PUT, path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(&app, As::Shell, Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    assert_eq!(body["steps"]["hours"], json!([]), "forgotten");
+}
+
+#[tokio::test]
+async fn measurements_are_read_switched_and_remembered() {
+    let app = app();
+    let (status, cached) = call(&app, As::Page, Method::GET, "/api/ring/features", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        cached,
+        json!({ "read_unix": null, "features": [] }),
+        "never read: nothing to show"
+    );
+
+    let (status, body) = call(
+        &app,
+        As::Page,
+        Method::POST,
+        "/api/ring/features/read",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    set_up_ring(&app).await;
+    let ring = gen3_ring();
+    ring.on("2f022002", &["2f0621020100000000"])
+        .on("2f022004", &["2f0621040000000000"])
+        .on("2f03220401", &["2f03230400"]);
+    let _shell = FakeShell::attach(&app.relay, ring.clone());
+
+    let (status, read) = call(
+        &app,
+        As::Page,
+        Method::POST,
+        "/api/ring/features/read",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert!(read["read_unix"].is_i64());
+    let daytime = read["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == 2)
+        .unwrap();
+    assert_eq!(daytime["on"], true);
+    assert_eq!(daytime["mode"], 1);
+    assert!(daytime["name"].is_string());
+
+    let (status, _) = call(
+        &app,
+        As::Page,
+        Method::PATCH,
+        "/api/ring/features",
+        Some(json!({ "changes": [{ "id": 1, "on": true }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "only capture features");
+    let (status, _) = call(
+        &app,
+        As::Page,
+        Method::PATCH,
+        "/api/ring/features",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, after) = call(
+        &app,
+        As::Page,
+        Method::PATCH,
+        "/api/ring/features",
+        Some(json!({ "changes": [{ "id": 4, "on": true }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert!(ring.writes().contains(&"2f03220401".to_string()));
+
+    let cached = call(&app, As::Page, Method::GET, "/api/ring/features", None)
+        .await
+        .1;
+    assert_eq!(cached, after, "the last read is kept");
+}
+
+#[tokio::test]
+async fn a_factory_reset_needs_the_serial_typed_back() {
+    let app = app();
+    set_up_ring(&app).await;
+    let ring = gen3_ring();
+    let _shell = FakeShell::attach(&app.relay, ring.clone());
+    let reset = |confirm: &str| {
+        call(
+            &app,
+            As::Page,
+            Method::POST,
+            "/api/ring/factory-reset",
+            Some(json!({ "confirm": confirm })),
+        )
+    };
+    let (status, body) = reset("RNGTEST1").await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "no serial known before a sync: {body}"
+    );
+
+    sync_to_end(&app).await;
+    let (status, body) = reset("yes").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("RNGTEST1"));
+    assert!(!ring.writes().contains(&"1a00".to_string()));
+
+    let (status, body) = reset("est1").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(ring.writes().contains(&"1a00".to_string()));
+}
+
+#[tokio::test]
+async fn stored_events_decode_again_on_request() {
+    let app = app();
+    let (status, _) = call(&app, As::Page, Method::POST, "/api/data/redecode", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "nothing stored yet");
+
+    set_up_ring(&app).await;
+    let _shell = FakeShell::attach(&app.relay, gen3_ring());
+    sync_to_end(&app).await;
+    let (status, body) = call(&app, As::Page, Method::POST, "/api/data/redecode", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 2);
+    assert!(body["decoded"].is_u64());
 }

@@ -12,6 +12,7 @@ class OpenRingApp : Application() {
     override fun onCreate() {
         super.onCreate()
         SyncWorker.createChannel(this)
+        BatteryNotifier.createChannel(this)
         SyncWorker.schedule(this)
         // The engine's zone is fixed at launch: a new zone means a new engine.
         ContextCompat.registerReceiver(

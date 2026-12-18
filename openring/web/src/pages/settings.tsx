@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { API_LEVEL } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { DataCard } from './data.tsx';
 import { HomeApiCard } from './homeapi.tsx';
 import { ModeCard } from './mode.tsx';
+import { PhoneStepsCard } from './phonesteps.tsx';
+import { setTempUnit, tempUnit, type TempUnit } from '../units.ts';
 
 /** Where the source is: AGPL §13 asks a network service to offer it. */
 export const SOURCE_URL = 'https://github.com/chinmay28/OpenRing';
@@ -30,6 +33,8 @@ export function SettingsPage() {
           </>
         )}
       </div>
+      <UnitsCard />
+      <PhoneStepsCard />
       <ModeCard />
       <HomeApiCard />
       <div className="card">
@@ -45,5 +50,24 @@ export function SettingsPage() {
       </div>
       <DataCard />
     </Page>
+  );
+}
+
+function UnitsCard() {
+  const [unit, setUnit] = useState<TempUnit>(tempUnit());
+  const pick = (u: TempUnit) => { setTempUnit(u); setUnit(u); };
+  return (
+    <div className="card">
+      <h2><span>Units</span></h2>
+      <div className="row">
+        <span>Temperature</span>
+        <span className="seg two" role="tablist" aria-label="Temperature unit">
+          {(['C', 'F'] as const).map((u) => (
+            <button key={u} role="tab" aria-selected={unit === u} className={unit === u ? 'on' : ''}
+              onClick={() => pick(u)}>°{u}</button>
+          ))}
+        </span>
+      </div>
+    </div>
   );
 }

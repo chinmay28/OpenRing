@@ -20,4 +20,6 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 2: nights (`/api/nights`), live heart rate (`/api/live/hr`), the web client.
 /// 3: the event log (`/api/events`).
 /// 4: exports of the database (`/api/data/export`).
-pub const API_LEVEL: u32 = 4;
+/// 5: activity (`/api/activity`), the ring's measurements (`/api/ring/features`),
+///    factory reset and re-decoding on request.
+pub const API_LEVEL: u32 = 5;

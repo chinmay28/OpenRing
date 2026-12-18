@@ -96,6 +96,48 @@ export interface EventLog {
   recent: EventEntry[];
 }
 
+/** `GET /api/activity`: quarter hours of the ring's MET levels, and workouts. */
+export interface ActivityBucket {
+  start: number; worn_s: number; light_s: number; moderate_s: number; vigorous_s: number;
+  met_minutes: number; active_kcal: number | null;
+}
+export type LooksLike = 'running' | 'walking' | 'vigorous' | 'strength' | 'other';
+export interface Workout {
+  start: number; end: number; source: 'ring' | 'movement'; looks_like: LooksLike;
+  mean_met: number | null; peak_met: number | null; hr_average: number | null; hr_peak: number | null;
+  active_kcal: number | null;
+}
+/**
+ * One hour of steps: each estimate the hour has (the ring's motion records,
+ * the ring's MET levels, the phone's own count) and their mean. Estimates,
+ * all of them: nothing reads a step count off the ring.
+ */
+export interface StepHour {
+  start: number; motion: number | null; met: number | null; phone: number | null; steps: number;
+}
+export type StepSource = 'motion' | 'met' | 'phone';
+export interface Steps {
+  estimated: boolean;
+  sources: StepSource[];
+  /** Oldest first. */
+  hours: StepHour[];
+  /** The ring's own step events, kept for when a decoder can read them. */
+  stored_events: number;
+}
+export interface Activity {
+  bin_seconds: number;
+  buckets: ActivityBucket[];
+  /** Newest first. */
+  sessions: Workout[];
+  weight_kg: number | null;
+  steps: Steps;
+  undated: number;
+}
+
+/** `GET`/`PATCH /api/ring/features`: the ring's measurements, as last read. */
+export interface Feature { id: number; name: string; mode: number | null; on: boolean | null }
+export interface Features { read_unix: number | null; features: Feature[] }
+
 /** `POST /api/data/export`. */
 export interface Export { name: string; bytes: number }
 
@@ -165,7 +207,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 4;
+export const API_LEVEL = 5;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -182,6 +224,12 @@ export interface Api {
   night(id: number): Promise<Night>;
   events(): Promise<EventLog>;
   exportData(): Promise<Export>;
+  activity(): Promise<Activity>;
+  features(): Promise<Features>;
+  readFeatures(): Promise<Features>;
+  setFeatures(changes: { id: number; on: boolean }[]): Promise<Features>;
+  factoryReset(confirm: string): Promise<void>;
+  redecode(): Promise<{ decoded: number; total: number }>;
   homeapi(): Promise<HomeApiStatus>;
   setHomeapi(config: HomeApiConfig): Promise<{ version: string }>;
   clearHomeapi(): Promise<void>;
@@ -222,6 +270,12 @@ export function httpApi(
     night: (id) => call('GET', `/api/nights/${id}`),
     events: () => call('GET', '/api/events'),
     exportData: () => call('POST', '/api/data/export'),
+    activity: () => call('GET', '/api/activity'),
+    features: () => call('GET', '/api/ring/features'),
+    readFeatures: () => call('POST', '/api/ring/features/read'),
+    setFeatures: (changes) => call('PATCH', '/api/ring/features', { changes }),
+    factoryReset: (confirm) => call('POST', '/api/ring/factory-reset', { confirm }),
+    redecode: () => call('POST', '/api/data/redecode'),
     homeapi: () => call('GET', '/api/homeapi'),
     setHomeapi: (config) => call('PUT', '/api/homeapi', config),
     clearHomeapi: () => call('DELETE', '/api/homeapi'),

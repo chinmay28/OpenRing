@@ -80,6 +80,12 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.work:work-runtime-ktx:2.10.2")
+    // The phone's own step count, when the owner shares it (Apache-2.0).
+    implementation("androidx.health.connect:connect-client:1.1.0")
+    // Health Connect's client ships Guava (Apache-2.0); declared, so its
+    // ListenableFuture (WorkManager's setForegroundAsync) is on the compile
+    // classpath and the licence check lists it.
+    implementation("com.google.guava:guava:31.1-android")
 
     testImplementation("junit:junit:4.13.2")
     // Android's org.json is a stub under JVM unit tests; the real one stands in.

@@ -49,6 +49,12 @@
     <!-- Background sync -->
     <string name="sync_channel">Ring sync</string>
     <string name="sync_notification">Syncing your ring</string>
+    <string name="health_privacy_title">Open Ring and your steps</string>
+    <string name="health_privacy_text">Open Ring reads only your step count from Health Connect, hour by hour, and only while you have turned on \"Phone steps\" in its Settings.\n\nThe counts stay on this phone: Open Ring averages them with the two step estimates it makes from your ring, to show your steps on the Activity page. They are never sent anywhere else.\n\nTurning \"Phone steps\" off forgets every count Open Ring kept. You can also remove the permission here in Health Connect at any time.</string>
+    <string name="battery_channel">Ring battery</string>
+    <string name="battery_low_title">Ring battery at %1$d%%</string>
+    <string name="battery_low_text">Charge your ring soon.</string>
+    <string name="battery_low_critical">Charge your ring now, or it will stop recording.</string>
 
     <string name="dev_badge">Show the developer badge</string>
     <string name="dev_badge_full">Built by CM Hegday — 0x434d</string>

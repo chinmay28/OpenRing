@@ -110,10 +110,13 @@ export function Bars(props: {
   label: string;
   width?: number;
   height?: number;
+  /** Bars from zero (amounts), not from the lowest value (levels). */
+  fromZero?: boolean;
 }) {
   const { values, baseline, color, label, width = 320, height = 72 } = props;
   const known = values.filter((v): v is number => v != null);
-  const [lo, hi] = extent(baseline != null ? [...known, baseline] : known, 0.15);
+  const span = extent(baseline != null ? [...known, baseline] : known, 0.15);
+  const [lo, hi] = props.fromZero ? [0, Math.max(span[1], 1)] : span;
   const n = Math.max(values.length, 1);
   const bw = width / n;
   const y = (v: number) => scale(v, lo, hi, height, 2);
