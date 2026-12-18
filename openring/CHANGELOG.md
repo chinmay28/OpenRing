@@ -5,6 +5,19 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Server mode: `openring serve` keeps its token (`openring token`), and the
+  app's first screen can use a server instead of a ring: the phone shows the
+  server's pages and runs nothing. Settings switches between the two in one
+  tap; switching moves no data, and an existing install stays on the phone.
+- Your data: export the database (Settings; the share sheet in the app, a
+  download in a browser or from a server), API level 4.
+- The ring's key is sealed with an Android Keystore key; an install from
+  before is sealed in place by the update.
+- Background sync also runs hourly while the phone charges.
+- A newer build re-decodes what is stored when upstream's decoders improve.
+- Licences: `LICENSING.md`, a CLA, the dependency licence check
+  (`licenses/`, Go) and the third-party notices, linked from Settings.
+
 - Live heart rate: one continuous stream. It used to restart every 10 s,
   each time setting the ring's sensor back to automatic before a real one
   could find a pulse, so the page waited for beats forever (seen on a Ring 4).

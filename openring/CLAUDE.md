@@ -97,7 +97,10 @@ place they are composed (both binaries build exactly that).
 | `link` | `Link::open(&RingConfig) -> Opened` (relay or btleplug); `Opened` is a `Transport` |
 | `sync` | `run(&OuraClient, &Store, key, progress)`: upstream's `oura sync`, step for step |
 | `jobs` | one sync at a time, with a status; the last success survives a failure |
-| `data` | the data dir: `openring.sqlite`, `ring.json`, `ring.key` (0600) |
+| `data` | the data dir: `openring.sqlite`, `ring.json`, the ring's key (`ring.key.sealed` with a seal, else `ring.key`; 0600). A plain key from an earlier version is sealed in place |
+| `seal` | AES-256-GCM with the shell's seal (`OPENRING_ENGINE_SEAL`), the file's name as AAD |
+| `export` | `openring-YYYY-MM-DD.sqlite`: a consistent copy of the database, one kept, 0600 |
+| `token` | `openring serve`'s token, kept in `server.token` (0600); `openring token` prints it |
 | `gate` | the per-launch secret: cookie (the page, `/api`) or bearer (the shell, everything) |
 | `api` | handlers only, no decisions |
 | `launcher` | flags, `OPENRING_ENGINE_SECRET`, the `OPENRING_ENGINE_READY {…}` line, exit on stdin EOF |
@@ -161,11 +164,22 @@ cd web && npm ci && npx tsc --noEmit && npm test && npm run build
 | `EngineClient`, `SyncRunner` | the shell's bearer calls; one sync start to end |
 | `Pages` | which URLs the WebView keeps (the engine's origin) and which open in the browser |
 | `RingGatt` (`:app`) | `RelayClient.Gatt` over `BluetoothGatt`: bond, LE connect, MTU, CCCD, write with response; every callback posted to the relay thread, stale ones dropped by generation |
-| `EngineHost` (`:app`) | one engine and one relay for the process; restarts on a timezone change |
+| `EngineHost` (`:app`) | one engine and one relay for the process; restarts on a timezone change, stops on a server |
+| `Origin`, `ServerCheck`, `AppMode` | server mode: an address (bare host means port 8788), whether a token gets in (`/_login` 303 or 401), where the app runs and what "switch" does |
+| `ModeStore` (`:app`) | the mode, the server's address and token, in the app's preferences; none means the phone |
+| `Seal`, `KeystoreSeal` (`:app`) | the ring key's seal, wrapped by an Android Keystore key |
+| `SyncSchedule` | the background plans: every 3 h, hourly on the charger (unique names, `KEEP`) |
+| `Exports` | which files the share sheet may have (`engine/exports/`, the export's name only) |
 
 Things to preserve:
 
 - **No domain logic in Kotlin.** Protocol, sync and storage are the engine's.
+- **Server mode moves no data.** Switching flips `ModeStore` and nothing
+  else; the phone's engine data stays in `files/engine`. On a server the
+  WebView is locked to the server's origin, the bridge answers only its
+  pages, and `SyncWorker` and the timezone restart do nothing. The native
+  "Use this phone instead" on the error screen is the way back from a server
+  that can't be reached: keep it.
 - **The engine is built for bionic** (`*-linux-android`, NDK clang), not musl:
   bionic's syscalls are the ones Android's seccomp filter allows, and its
   `localtime` honours `TZ`.
@@ -180,13 +194,28 @@ Things to preserve:
 - `openring-release.yml`: on a `## <version>` section in `CHANGELOG.md`
   (or a `v*` tag / `release/v*` branch), the APK and `openring-linux-*`.
   Asset names are a contract with the README.
-- `openring-ci.yml`: upstream's suite, the engine, the web client, the icons, and Android
+- `openring-ci.yml`: upstream's suite, the engine, the web client, the icons,
+  the dependency licences, and Android
   (`build-android.sh` with `:core:test`, `:app:testDebugUnitTest`, lint).
 - `upstream-sync.yml`: weekly merge of upstream `main` into `upstream-sync`
   and a PR. Merge that PR with a merge commit, never squash or rebase.
 - `dco.yml`: sign-off on our commits, upstream's skipped.
+- `cla.yml`: the CLA, once per outside contributor (see Licensing).
 
 ## Licensing
+
+`LICENSING.md` and `CLA.md` say why: the maintainer may also ship builds
+under other terms, which only works for code the project owns and permissive
+dependencies. `licenses/` (Go, standard library) checks every shipped crate
+(`cargo metadata` for each target in `Targets`), npm package and Gradle
+dependency (`GradleGroups`: a new group fails until it is listed), and
+writes `web/public/third-party-notices.txt` (the web build's `prebuild`,
+gitignored). CI: "Dependency licences". `cla.yml` skips the maintainer's PRs
+and `upstream-sync`.
+
+```bash
+cd licenses && go test ./... && go run . check
+```
 
 Upstream's crates are MIT. `openring/` is AGPL-3.0-only (`LICENSE`), as
 CountRoster is; shipped dependencies must be permissive (MIT/BSD/Apache/ISC).

@@ -7,11 +7,14 @@ It is built on the [open_oura](https://github.com/Th0rgal/open_oura) crates in
 this fork, which it uses unchanged and merges from upstream now and then.
 Design: [`DESIGN.md`](DESIGN.md). Notes for working here: [`CLAUDE.md`](CLAUDE.md).
 
-**Status: phase 3.** The app finds the ring, pairs it or imports its key,
-syncs it in the foreground and every 3 hours in the background, and shows
-nights, trends, live heart rate and the ring in a web client embedded in the
-engine. It can copy its data to a HomeAPI server and restore the ring from
-it. It hasn't been tried on a real ring yet.
+**Status: phase 4.** The app finds the ring, pairs it or imports its key,
+syncs it in the foreground, every 3 hours in the background and hourly on
+the charger, and shows nights, trends, live heart rate, the ring and its
+event log in a web client embedded in the engine. It exports its database,
+keeps the ring's key sealed with an Android Keystore key, copies its data to
+a HomeAPI server and restores the ring from it. Or the phone can be a thin
+client of `openring serve` on a computer that syncs the ring instead.
+Tried on a Ring 4: it pairs, syncs and streams live heart rate.
 
 Open Ring is an independent project, not made or endorsed by Oura Health.
 
@@ -36,13 +39,19 @@ cd openring
 cargo test
 cargo build --features ble
 ./target/debug/openring serve --key-file key.hex --address A0:38:F8:xx:xx:xx
-# prints the bearer token; then:
+# prints a login link and the token; then:
 curl -H "Authorization: Bearer $TOKEN" localhost:8788/api/ring
 curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8788/api/ring/sync
 ```
 
 `openring serve` prints a `/_login?token=…` link that opens the web client in
-a desktop browser. API:
+a desktop browser. The token is kept in the data directory (`server.token`,
+0600) so it survives restarts; `openring token` prints it (`OPENRING_SECRET`
+overrides it). To use the server from the app, listen beyond loopback
+(`--host 0.0.0.0`, on a network you trust: LAN, VPN, Tailscale) and, on the
+app's first screen, "Use a server" with its address and token. The phone then
+shows the server's pages and runs nothing itself; Settings switches back in
+one tap. API:
 
 | | |
 |---|---|
@@ -52,6 +61,7 @@ a desktop browser. API:
 | `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
 | `GET /api/events` | the ring's events: counts by kind and the newest 100 |
 | `GET /api/live/hr` | live heart rate (server-sent events) |
+| `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
 | `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
 | `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |
 | `GET /_engine/status` | health and the relay's state (shell only) |
@@ -81,7 +91,9 @@ OPENRING_ENGINE=http://127.0.0.1:8788 npm run dev   # proxies /api to a running 
   a fake GATT playing a scripted ring.
 - `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (companion
   device pairing, pair a reset ring, import a key or restore from HomeAPI),
-  `MainActivity` (a WebView locked to the engine's origin) and `SyncWorker`.
+  `MainActivity` (a WebView locked to the engine's origin, or to a server's
+  in server mode), `SyncWorker` (every 3 hours, hourly on the charger) and
+  `KeystoreSeal` (the ring's key, sealed with a Keystore key).
 
 ```bash
 openring/scripts/build-android.sh            # engine for arm64-v8a + x86_64, then assembleDebug
@@ -124,4 +136,13 @@ builds a version that `CHANGELOG.md` has a `## <version>` section for.
 
 `openring/` is AGPL-3.0-only ([`LICENSE`](LICENSE)); the upstream crates it
 uses are MIT, and keep their own license (`../NOTICE`). An Open Ring build is
-the two combined, and is distributed under the AGPL.
+the two combined, and is distributed under the AGPL. Running a modified
+`openring serve` for other people means offering them its source (AGPL §13).
+Contributions run through the [CLA](CLA.md); why, and the rule that every
+shipped dependency is permissive (`licenses/`, checked in CI, which also
+writes the third-party notices the Settings page links):
+[`LICENSING.md`](LICENSING.md).
+
+```bash
+cd openring/licenses && go test ./... && go run . check
+```
