@@ -56,6 +56,12 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
     /** The phone's hours of steps, a [PhoneSteps.body]: 204, 400 for an hour that isn't one. */
     fun putPhoneSteps(body: String): Reply = request("PUT", "/_engine/phone-steps", body)
 
+    /** One kind of Health Connect's data for a span, a [HealthBody]: 204, 400 if wrong. */
+    fun putHealth(body: String): Reply = request("PUT", "/_engine/health", body)
+
+    /** Forget what Health Connect sent beyond steps (sharing turned off): 204. */
+    fun deleteHealth(): Reply = request("DELETE", "/_engine/health")
+
     /** Forget the phone's steps (sharing turned off): 204. */
     fun deletePhoneSteps(): Reply = request("DELETE", "/_engine/phone-steps")
 

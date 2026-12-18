@@ -149,7 +149,15 @@ pub struct StepHour {
     pub phone: Option<u32>,
     /// The mean of the estimates present, rounded.
     pub steps: u32,
+    /// Metres: Health Connect's measured distance for the hour when it has
+    /// one, else the steps at [`STRIDE_M`] (ecore's `actinfo_steps_to_meters`).
+    pub distance_m: f64,
+    /// Whether [`StepHour::distance_m`] was measured (Health Connect).
+    pub distance_measured: bool,
 }
+
+/// Metres a step, as upstream's `metabolic::steps_to_meters`.
+pub const STRIDE_M: f64 = 0.762;
 
 /// Steps as served: every hour any estimate covers, oldest first.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -165,7 +173,13 @@ pub struct Steps {
 }
 
 impl Steps {
-    pub fn combine(ring: &RingHours, phone: &PhoneSteps, stored_events: usize) -> Steps {
+    /// `distance`: metres by the hour that Health Connect measured.
+    pub fn combine(
+        ring: &RingHours,
+        phone: &PhoneSteps,
+        distance: &BTreeMap<i64, f64>,
+        stored_events: usize,
+    ) -> Steps {
         let round = |v: f64| v.max(0.0).round() as u32;
         let mut hours: BTreeMap<i64, StepHour> = BTreeMap::new();
         fn at(hours: &mut BTreeMap<i64, StepHour>, t: i64) -> &mut StepHour {
@@ -175,6 +189,8 @@ impl Steps {
                 met: None,
                 phone: None,
                 steps: 0,
+                distance_m: 0.0,
+                distance_measured: false,
             })
         }
         for (&t, &v) in &ring.motion {
@@ -186,10 +202,22 @@ impl Steps {
         for (&t, &v) in &phone.hours {
             at(&mut hours, t).phone = Some(v);
         }
+        for (&t, &m) in distance {
+            let h = at(&mut hours, t);
+            h.distance_m = m;
+            h.distance_measured = true;
+        }
         let mut hours: Vec<StepHour> = hours.into_values().collect();
         for h in &mut hours {
             let present: Vec<u32> = [h.motion, h.met, h.phone].into_iter().flatten().collect();
-            h.steps = round(present.iter().map(|&v| v as f64).sum::<f64>() / present.len() as f64);
+            if !present.is_empty() {
+                h.steps =
+                    round(present.iter().map(|&v| v as f64).sum::<f64>() / present.len() as f64);
+            }
+            if !h.distance_measured {
+                h.distance_m = h.steps as f64 * STRIDE_M;
+            }
+            h.distance_m = h.distance_m.round();
         }
         let mut sources = Vec::new();
         for (name, any) in [
@@ -255,7 +283,7 @@ mod tests {
                 },
             ])
             .unwrap();
-        let s = Steps::combine(&ring, &phone, 4);
+        let s = Steps::combine(&ring, &phone, &BTreeMap::new(), 4);
         assert!(s.estimated);
         assert_eq!(s.sources, vec!["motion", "met", "phone"]);
         assert_eq!(s.stored_events, 4);
@@ -264,6 +292,8 @@ mod tests {
             .iter()
             .map(|h| (h.start - H, h.motion, h.met, h.phone, h.steps))
             .collect();
+        assert_eq!(s.hours[0].distance_m, (1500.0 * STRIDE_M).round());
+        assert!(!s.hours[0].distance_measured);
         assert_eq!(
             got,
             vec![
@@ -286,12 +316,34 @@ mod tests {
                 steps: 400,
             }])
             .unwrap();
-        assert_eq!(Steps::combine(&ring, &phone, 0).hours[0].steps, 200);
+        assert_eq!(
+            Steps::combine(&ring, &phone, &BTreeMap::new(), 0).hours[0].steps,
+            200
+        );
+    }
+
+    #[test]
+    fn measured_distance_wins_and_an_hour_of_only_distance_has_no_steps() {
+        let mut ring = RingHours::default();
+        ring.add_met(H, 1000.0);
+        let distance = BTreeMap::from([(H, 900.0), (H + HOUR_S, 300.0)]);
+        let s = Steps::combine(&ring, &PhoneSteps::default(), &distance, 0);
+        assert_eq!(
+            (s.hours[0].distance_m, s.hours[0].distance_measured),
+            (900.0, true)
+        );
+        assert_eq!((s.hours[1].steps, s.hours[1].distance_m), (0, 300.0));
+        assert_eq!(s.sources, vec!["met"], "distance is no step estimate");
     }
 
     #[test]
     fn nothing_at_all_is_no_hours_and_no_sources() {
-        let s = Steps::combine(&RingHours::default(), &PhoneSteps::default(), 0);
+        let s = Steps::combine(
+            &RingHours::default(),
+            &PhoneSteps::default(),
+            &BTreeMap::new(),
+            0,
+        );
         assert_eq!((s.hours.len(), s.sources.len()), (0, 0));
     }
 

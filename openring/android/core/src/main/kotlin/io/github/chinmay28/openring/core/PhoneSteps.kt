@@ -15,15 +15,23 @@ object PhoneSteps {
     /** Hours read again each time: a running hour's count grows, and a watch syncs late. */
     const val OVERLAP_HOURS = 3L
 
-    data class Window(val fromMs: Long, val toMs: Long)
+    data class Window(val fromMs: Long, val toMs: Long) {
+        /** Whether [t] is in `[fromMs, toMs]`: what a read of this window keeps. */
+        operator fun contains(t: Long): Boolean = t in fromMs..toMs
+    }
 
     /**
      * From [OVERLAP_HOURS] before the last read's end (or [FIRST_DAYS] back on
      * the first), on the hour, to now. Never longer than the first read.
      */
-    fun window(nowMs: Long, lastReadMs: Long?): Window {
-        val earliest = nowMs - FIRST_DAYS * 24 * HOUR_MS
-        val from = (lastReadMs?.let { it - OVERLAP_HOURS * HOUR_MS } ?: earliest)
+    fun window(
+        nowMs: Long,
+        lastReadMs: Long?,
+        firstDays: Long = FIRST_DAYS,
+        overlapHours: Long = OVERLAP_HOURS,
+    ): Window {
+        val earliest = nowMs - firstDays * 24 * HOUR_MS
+        val from = (lastReadMs?.let { it - overlapHours * HOUR_MS } ?: earliest)
             .coerceIn(earliest, nowMs)
         return Window(from - Math.floorMod(from, HOUR_MS), nowMs)
     }

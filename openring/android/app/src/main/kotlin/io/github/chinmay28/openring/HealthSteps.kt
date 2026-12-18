@@ -4,20 +4,31 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
+import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import io.github.chinmay28.openring.core.EngineClient
+import io.github.chinmay28.openring.core.HealthBody
 import io.github.chinmay28.openring.core.PhoneSteps
 import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.Instant
+import kotlin.reflect.KClass
 
 /**
- * Glue for [PhoneSteps]: whether the owner shares the phone's step count,
- * Health Connect's permission and hourly totals, and the send to the engine.
- * Off until turned on in Settings; an install from before has no key: off.
+ * Glue for Health Connect: whether the owner shares it, which kinds of data
+ * it allows, and the reads sent to the engine ([PhoneSteps] for steps,
+ * [HealthBody] for the rest). Off until turned on in Settings; an install
+ * from before has no key: off. One that shared only steps keeps sharing
+ * them, and is offered the rest in Settings: nothing is asked on update.
  */
 object HealthSteps {
     private const val TAG = "OpenRing"
@@ -25,7 +36,20 @@ object HealthSteps {
     private const val ENABLED = "phone_steps"
     private const val LAST_READ = "phone_steps_read_ms"
 
-    val PERMISSIONS: Set<String> = setOf(HealthPermission.getReadPermission(StepsRecord::class))
+    /** One kind of data: the page's name for it, its record, where its last read ended. */
+    enum class Kind(val key: String, val record: KClass<out Record>) {
+        STEPS("steps", StepsRecord::class),
+        WORKOUTS("workouts", ExerciseSessionRecord::class),
+        WEIGHT("weight", WeightRecord::class),
+        DISTANCE("distance", DistanceRecord::class),
+        CALORIES("calories", ActiveCaloriesBurnedRecord::class);
+
+        val permission: String get() = HealthPermission.getReadPermission(record)
+        val lastRead: String get() = if (this == STEPS) LAST_READ else "health_${key}_read_ms"
+    }
+
+    /** Everything Open Ring may ask for. */
+    val PERMISSIONS: Set<String> = Kind.entries.map { it.permission }.toSet()
 
     fun available(context: Context): Boolean =
         HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
@@ -39,50 +63,105 @@ object HealthSteps {
         else -> "off"
     }
 
-    /** Turn sharing on or off; off forgets where the last read ended. */
+    /** Turn sharing on or off; off forgets where every read ended. */
     fun setEnabled(context: Context, on: Boolean) = prefs(context).edit {
         putBoolean(ENABLED, on)
-        if (!on) remove(LAST_READ)
+        if (!on) Kind.entries.forEach { remove(it.lastRead) }
     }
 
-    fun granted(context: Context): Boolean = runBlocking {
-        client(context).permissionController.getGrantedPermissions().containsAll(PERMISSIONS)
+    /** The kinds Health Connect allows now. Blocking. */
+    fun allowed(context: Context): Set<Kind> {
+        if (!available(context)) return emptySet()
+        val granted = runBlocking { client(context).permissionController.getGrantedPermissions() }
+        return Kind.entries.filter { it.permission in granted }.toSet()
+    }
+
+    /** `{"steps":true,"workouts":false,…}` for the page. Blocking. */
+    fun accessJson(context: Context): String {
+        val allowed = runCatching { allowed(context) }.getOrDefault(emptySet())
+        return Kind.entries.joinToString(",", "{", "}") { "\"${it.key}\":${it in allowed}" }
     }
 
     /**
-     * Read the hours since the last read and send them. Blocking: call it off
-     * the main thread. Does nothing when off or without Health Connect; a
-     * revoked permission turns sharing off and forgets what was sent.
+     * Read what's new of every allowed kind and send it. Blocking: call it
+     * off the main thread. Does nothing when off or without Health Connect;
+     * nothing allowed any more turns sharing off and forgets what was sent.
      * Health Connect may refuse a read from the background: then the next
-     * time the app is open catches up.
+     * time the app is open catches up. One kind failing doesn't stop the rest.
      */
     fun push(context: Context, engine: EngineClient) {
         if (!enabled(context) || !available(context)) return
-        try {
-            if (!granted(context)) {
-                setEnabled(context, false)
-                engine.deletePhoneSteps()
-                return
-            }
-            val window = PhoneSteps.window(System.currentTimeMillis(), lastRead(context))
-            val slices = runBlocking {
-                client(context).aggregateGroupByDuration(
-                    AggregateGroupByDurationRequest(
-                        metrics = setOf(StepsRecord.COUNT_TOTAL),
-                        timeRangeFilter = TimeRangeFilter.between(
-                            Instant.ofEpochMilli(window.fromMs),
-                            Instant.ofEpochMilli(window.toMs),
-                        ),
-                        timeRangeSlicer = Duration.ofHours(1),
-                    ),
-                )
-            }
-            val hours = slices.map { it.startTime.toEpochMilli() to (it.result[StepsRecord.COUNT_TOTAL] ?: 0L) }
-            engine.putPhoneSteps(PhoneSteps.body(hours)).orThrow()
-            prefs(context).edit { putLong(LAST_READ, window.toMs) }
+        val allowed = try {
+            allowed(context)
         } catch (e: Exception) {
-            Log.w(TAG, "phone steps not read", e)
+            Log.w(TAG, "Health Connect permissions not read", e)
+            return
         }
+        if (allowed.isEmpty()) {
+            stop(context, engine)
+            return
+        }
+        for (kind in allowed) {
+            try {
+                read(context, engine, kind)
+            } catch (e: Exception) {
+                Log.w(TAG, "Health Connect ${kind.key} not read", e)
+            }
+        }
+    }
+
+    private fun read(context: Context, engine: EngineClient, kind: Kind) {
+        val hc = client(context)
+        val now = System.currentTimeMillis()
+        val last = prefs(context).getLong(kind.lastRead, -1).takeIf { it >= 0 }
+        val records = kind == Kind.WORKOUTS || kind == Kind.WEIGHT
+        val window = if (kind == Kind.STEPS) PhoneSteps.window(now, last) else HealthBody.window(now, last, records)
+        val range = TimeRangeFilter.between(Instant.ofEpochMilli(window.fromMs), Instant.ofEpochMilli(window.toMs))
+        val body = runBlocking {
+            when (kind) {
+                Kind.STEPS -> PhoneSteps.body(
+                    hourly(hc, range, StepsRecord.COUNT_TOTAL).map { (t, v) -> t to (v ?: 0L) },
+                )
+                Kind.DISTANCE -> HealthBody.hours(window, "distance",
+                    hourly(hc, range, DistanceRecord.DISTANCE_TOTAL).map { (t, v) -> t to (v?.inMeters ?: 0.0) })
+                Kind.CALORIES -> HealthBody.hours(window, "active_kcal",
+                    hourly(hc, range, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)
+                        .map { (t, v) -> t to (v?.inKilocalories ?: 0.0) })
+                Kind.WORKOUTS -> HealthBody.workouts(window, all(hc, ExerciseSessionRecord::class, range).map {
+                    HealthBody.Workout(it.startTime.toEpochMilli(), it.endTime.toEpochMilli(), it.exerciseType, it.title)
+                })
+                Kind.WEIGHT -> HealthBody.weights(window, all(hc, WeightRecord::class, range).map {
+                    HealthBody.Weight(it.time.toEpochMilli(), it.weight.inKilograms)
+                })
+            }
+        }
+        val reply = if (kind == Kind.STEPS) engine.putPhoneSteps(body) else engine.putHealth(body)
+        reply.orThrow()
+        prefs(context).edit { putLong(kind.lastRead, window.toMs) }
+    }
+
+    /**
+     * Hourly totals of one metric over [range], as (hour start ms, total).
+     * One metric a request: one whose permission isn't granted fails it all.
+     */
+    private suspend fun <T : Any> hourly(
+        hc: HealthConnectClient,
+        range: TimeRangeFilter,
+        metric: AggregateMetric<T>,
+    ): List<Pair<Long, T?>> =
+        hc.aggregateGroupByDuration(AggregateGroupByDurationRequest(setOf(metric), range, Duration.ofHours(1)))
+            .map { it.startTime.toEpochMilli() to it.result[metric] }
+
+    /** Every record of a type in [range], page by page. */
+    private suspend fun <T : Record> all(hc: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {
+        val out = mutableListOf<T>()
+        var token: String? = null
+        do {
+            val page = hc.readRecords(ReadRecordsRequest(type, range, pageToken = token))
+            out += page.records
+            token = page.pageToken
+        } while (token != null)
+        return out
     }
 
     /** Sharing turned off: forget it here and in the engine. Blocking. */
@@ -90,10 +169,9 @@ object HealthSteps {
         setEnabled(context, false)
         runCatching { engine.deletePhoneSteps().orThrow() }
             .onFailure { Log.w(TAG, "phone steps not forgotten", it) }
+        runCatching { engine.deleteHealth().orThrow() }
+            .onFailure { Log.w(TAG, "Health Connect data not forgotten", it) }
     }
-
-    private fun lastRead(context: Context): Long? =
-        prefs(context).getLong(LAST_READ, -1).takeIf { it >= 0 }
 
     private fun client(context: Context) = HealthConnectClient.getOrCreate(context)
 

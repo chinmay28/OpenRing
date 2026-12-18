@@ -5,6 +5,18 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Health Connect, beyond steps (Settings → Health Connect, each kind
+  allowed separately; an install sharing steps keeps doing so and is
+  offered the rest):
+  - workouts from a watch or a workout app name the ring's at the same
+    time, and one the ring missed is added with the ring's heart rate,
+    effort and calories;
+  - a measured weight, when newer than the ring profile's, sets the
+    calorie estimate, and weight has a trend on Trends;
+  - distance: measured where the phone has it, else from steps;
+  - a watch's active calories beside the ring's.
+- Trends: steps a day; Activity: steps over the last week. API level 6.
+
 - Activity: a new tab with active and light time by the hour, active
   calories (by the weight in the ring's profile), and workouts: the ones the
   ring detects itself (with exercise heart rate on) and sustained effort

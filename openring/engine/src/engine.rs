@@ -293,7 +293,56 @@ impl Engine {
                 .await
                 .map_err(|e| format!("analysis thread: {e}"))??;
         let phone = self.phone_steps().map_err(|e| e.to_string())?;
-        Ok(ring.with_phone(&phone))
+        let health = self.health().map_err(|e| e.to_string())?;
+        Ok(ring.serve(&phone, &health))
+    }
+
+    /// Weights over time: Health Connect's measurements, and the ring
+    /// profile's newest (what the ring computes with).
+    pub async fn body(&self) -> Result<Body, String> {
+        let ring = self.activity().await?.ring.weight;
+        let health = self.health().map_err(|e| e.to_string())?;
+        Ok(Body {
+            weights: health.weights,
+            ring_weight: ring.map(|(t, kg)| crate::health::Weight {
+                time: if t == i64::MIN { 0 } else { t },
+                kg,
+            }),
+        })
+    }
+
+    /// What Health Connect sent, beyond steps.
+    pub fn health(&self) -> std::io::Result<crate::health::HealthData> {
+        Ok(self
+            .inner
+            .data
+            .read_json(crate::health::FILE)?
+            .unwrap_or_default())
+    }
+
+    /// Take the shell's update from Health Connect.
+    pub fn merge_health(
+        &self,
+        update: &crate::health::HealthUpdate,
+    ) -> Result<(), PhoneStepsError> {
+        let _guard = self
+            .inner
+            .phone_steps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let mut data = self.health()?;
+        data.merge(update).map_err(PhoneStepsError::Invalid)?;
+        Ok(self.inner.data.write_json(crate::health::FILE, &data)?)
+    }
+
+    /// The owner stopped sharing Health Connect: forget what it sent.
+    pub fn clear_health(&self) -> std::io::Result<()> {
+        let _guard = self
+            .inner
+            .phone_steps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.inner.data.remove_json(crate::health::FILE)
     }
 
     /// The phone's step count by the hour, as the shell last sent it.
@@ -638,7 +687,16 @@ pub struct HomeApiStatus {
 /// The measurements' cache in the data directory.
 pub const FEATURES_FILE: &str = "features.json";
 
-/// Why the phone's steps weren't kept.
+/// What `/api/body` reports.
+#[derive(Debug, Serialize)]
+pub struct Body {
+    /// Measured (Health Connect), oldest first.
+    pub weights: Vec<crate::health::Weight>,
+    /// The ring profile's weight and when it was set (0: unknown).
+    pub ring_weight: Option<crate::health::Weight>,
+}
+
+/// Why the phone's steps (or Health Connect's other data) weren't kept.
 #[derive(Debug)]
 pub enum PhoneStepsError {
     /// The hours were wrong: none of them kept.

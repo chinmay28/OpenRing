@@ -31,6 +31,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::health::HealthData;
 use crate::nights::{mean, numbers, ring_clock, EventRow};
 use crate::steps::{self, PhoneSteps, RingHours, Steps};
 
@@ -71,15 +72,40 @@ pub struct Activity {
     pub buckets: Vec<Bucket>,
     /// Newest first.
     pub sessions: Vec<Session>,
-    /// The weight calories use (the ring's profile), if it holds one.
+    /// The weight calories use: the newest of the ring profile's and the
+    /// ones Health Connect measured.
     pub weight_kg: Option<f64>,
-    /// Without the phone's count until [`Activity::with_phone`].
+    /// Where [`Activity::weight_kg`] came from: `ring` or `health`.
+    pub weight_source: Option<&'static str>,
+    /// Without the phone's count and distance until [`Activity::serve`].
     pub steps: Steps,
+    /// Active calories Health Connect holds (a watch's or the phone's), by
+    /// the hour, beside the ring's own estimate in the buckets.
+    pub phone_kcal: Vec<HourKcal>,
     /// MET events the clock couldn't date.
     pub undated: usize,
-    /// The ring's step estimates by the hour, for [`Activity::with_phone`].
+    /// What the ring said, for [`Activity::serve`] to join with the phone's.
     #[serde(skip)]
-    pub ring_steps: RingHours,
+    pub ring: RingInputs,
+}
+
+/// The ring's side, kept with the cache: everything [`Activity::serve`] needs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RingInputs {
+    pub bins: Vec<Bin>,
+    pub heart: Vec<(i64, f64)>,
+    /// The ring's own exercise sessions.
+    pub spans: Vec<(i64, i64)>,
+    /// The newest profile weight, with when it was set (`i64::MIN` undated).
+    pub weight: Option<(i64, f64)>,
+    pub steps: RingHours,
+    pub stored_steps: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+pub struct HourKcal {
+    pub start: i64,
+    pub kcal: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -98,10 +124,17 @@ pub struct Bucket {
 pub struct Session {
     pub start: i64,
     pub end: i64,
-    /// `ring` (the ring's own exercise detection) or `movement` (found here).
+    /// `ring` (the ring's own exercise detection), `movement` (found here)
+    /// or `health` (a workout Health Connect holds that the ring didn't
+    /// catch; its numbers are still the ring's).
     pub source: &'static str,
     /// `running`, `walking`, `vigorous`, `strength` or `other`: an estimate.
     pub looks_like: &'static str,
+    /// What Health Connect says it was (`strength_training`, `cycling`…),
+    /// when it holds a workout at the same time: a label, not a guess.
+    pub kind: Option<String>,
+    /// That workout's title, as the app that recorded it gave it.
+    pub title: Option<String>,
     pub mean_met: Option<f64>,
     pub peak_met: Option<f64>,
     pub hr_average: Option<f64>,
@@ -110,13 +143,80 @@ pub struct Session {
 }
 
 /// One MET bin: when it starts, its level.
-type Bin = (i64, f64);
+pub type Bin = (i64, f64);
+
+/// Workouts overlapping by at least this share of the shorter are the same.
+const SAME_WORKOUT: f64 = 0.5;
 
 impl Activity {
-    /// This activity with the phone's step count averaged in.
-    pub fn with_phone(&self, phone: &PhoneSteps) -> Activity {
+    /// The ring's activity joined with what the phone holds: its step count
+    /// and distance, Health Connect's workouts (labelling the ring's, or
+    /// added with the ring's numbers), its weights and calories.
+    pub fn serve(&self, phone: &PhoneSteps, health: &HealthData) -> Activity {
+        let ring = &self.ring;
+        let bin_s = self.bin_seconds;
+        let measured = health.latest_weight();
+        let (weight_kg, weight_source) = match (ring.weight, measured) {
+            (Some((t, kg)), Some(m)) if t >= m.time => (Some(kg), Some("ring")),
+            (_, Some(m)) => (Some(m.kg), Some("health")),
+            (Some((_, kg)), None) => (Some(kg), Some("ring")),
+            (None, None) => (None, None),
+        };
+        let mut sessions: Vec<Session> = Vec::new();
+        let make = |start, end, source| {
+            session(
+                start,
+                end,
+                source,
+                &ring.bins,
+                bin_s,
+                &ring.heart,
+                weight_kg,
+            )
+        };
+        for &(start, end) in &ring.spans {
+            sessions.push(make(start, end, "ring"));
+        }
+        for (start, end) in effort_spans(&ring.bins, bin_s) {
+            // The ring's own detection of the same effort is the one kept.
+            if sessions
+                .iter()
+                .any(|s| s.source == "ring" && start < s.end && s.start < end)
+            {
+                continue;
+            }
+            sessions.push(make(start, end, "movement"));
+        }
+        for w in &health.workouts {
+            let same = sessions
+                .iter_mut()
+                .filter(|s| s.kind.is_none() && same_time(s.start, s.end, w.start, w.end))
+                .max_by_key(|s| s.end.min(w.end) - s.start.max(w.start));
+            let s = match same {
+                Some(s) => s,
+                None => {
+                    sessions.push(make(w.start, w.end, "health"));
+                    sessions.last_mut().expect("just pushed")
+                }
+            };
+            s.kind = Some(w.kind.clone());
+            s.title = w.title.clone();
+        }
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.start));
         Activity {
-            steps: Steps::combine(&self.ring_steps, phone, self.steps.stored_events),
+            buckets: buckets(&ring.bins, bin_s, weight_kg),
+            sessions,
+            weight_kg,
+            weight_source,
+            steps: Steps::combine(&ring.steps, phone, &health.distance, ring.stored_steps),
+            phone_kcal: health
+                .active_kcal
+                .iter()
+                .map(|(&start, &kcal)| HourKcal {
+                    start,
+                    kcal: round1(kcal),
+                })
+                .collect(),
             ..self.clone()
         }
     }
@@ -124,14 +224,13 @@ impl Activity {
     pub fn build(rows: &[EventRow]) -> Activity {
         let clock = ring_clock(rows);
         let mut out = Activity::default();
-        let mut stored_steps = 0;
+        let mut ring = RingInputs::default();
         let mut met_events: Vec<(i64, Vec<f64>)> = Vec::new();
-        let mut heart: Vec<(i64, f64)> = Vec::new();
         let mut marks: Vec<(i64, u64)> = Vec::new(); // exercise sessions: time, status
         for (ds, tag, json, captured) in rows {
             match *tag {
                 TAG_SUMMARY_1 | TAG_SUMMARY_2 | TAG_STEPS_1 | TAG_STEPS_2 => {
-                    stored_steps += 1;
+                    ring.stored_steps += 1;
                     continue;
                 }
                 TAG_MOTION | TAG_ACTIVITY | TAG_USER | TAG_IBI | TAG_SESSION => {}
@@ -142,11 +241,14 @@ impl Activity {
             };
             if *tag == TAG_USER {
                 // The newest profile wins; 0 is no weight at all.
-                out.weight_kg = value
-                    .get("weight_kg")
-                    .and_then(Value::as_f64)
-                    .filter(|w| *w > 0.0)
-                    .or(out.weight_kg);
+                if let Some(kg) = value.get("weight_kg").and_then(Value::as_f64) {
+                    if kg > 0.0 {
+                        let t = clock
+                            .date(*ds, *captured)
+                            .map_or(i64::MIN, |u| u.round() as i64);
+                        ring.weight = Some((t, kg));
+                    }
+                }
                 continue;
             }
             let Ok(unix) = clock.date(*ds, *captured) else {
@@ -166,14 +268,14 @@ impl Activity {
                 TAG_MOTION => {
                     let byte = |k: &str| value.get(k).and_then(Value::as_u64).unwrap_or(0) as u8;
                     let regular = byte("regularity") != 0;
-                    out.ring_steps.add_motion(
+                    ring.steps.add_motion(
                         t,
                         steps::from_motion(regular, byte("low_intensity"), byte("high_intensity")),
                     );
                 }
                 TAG_IBI => {
                     for bpm in numbers(&value, "hr_bpm").filter(|b| (30.0..=220.0).contains(b)) {
-                        heart.push((t, bpm));
+                        ring.heart.push((t, bpm));
                     }
                 }
                 _ => {
@@ -186,52 +288,26 @@ impl Activity {
             }
         }
         met_events.sort_by_key(|e| e.0);
-        heart.sort_by_key(|h| h.0);
+        ring.heart.sort_by_key(|h| h.0);
         marks.sort();
 
         out.bin_seconds = bin_seconds(&met_events);
-        let bins = lay_bins(&met_events, out.bin_seconds);
-        out.buckets = buckets(&bins, out.bin_seconds, out.weight_kg);
-        for &(start, met) in &bins {
-            out.ring_steps
+        ring.bins = lay_bins(&met_events, out.bin_seconds);
+        for &(start, met) in &ring.bins {
+            ring.steps
                 .add_met(start, steps::from_met(met, out.bin_seconds));
         }
-        out.steps = Steps::combine(&out.ring_steps, &PhoneSteps::default(), stored_steps);
-
-        let mut sessions: Vec<Session> = Vec::new();
-        for (start, end) in ring_sessions(&marks) {
-            sessions.push(session(
-                start,
-                end,
-                "ring",
-                &bins,
-                out.bin_seconds,
-                &heart,
-                out.weight_kg,
-            ));
-        }
-        for (start, end) in effort_spans(&bins, out.bin_seconds) {
-            // The ring's own detection of the same effort is the one kept.
-            if sessions
-                .iter()
-                .any(|s| s.source == "ring" && start < s.end && s.start < end)
-            {
-                continue;
-            }
-            sessions.push(session(
-                start,
-                end,
-                "movement",
-                &bins,
-                out.bin_seconds,
-                &heart,
-                out.weight_kg,
-            ));
-        }
-        sessions.sort_by_key(|s| std::cmp::Reverse(s.start));
-        out.sessions = sessions;
-        out
+        ring.spans = ring_sessions(&marks);
+        out.ring = ring;
+        out.serve(&PhoneSteps::default(), &HealthData::default())
     }
+}
+
+/// Whether two spans are one workout: they overlap by [`SAME_WORKOUT`] of the shorter.
+fn same_time(a0: i64, a1: i64, b0: i64, b1: i64) -> bool {
+    let overlap = a1.min(b1) - a0.max(b0);
+    let shorter = (a1 - a0).min(b1 - b0).max(1);
+    overlap > 0 && overlap as f64 >= SAME_WORKOUT * shorter as f64
 }
 
 /// The bin length: the time between consecutive MET events over the bins
@@ -383,6 +459,8 @@ fn session(
         end,
         source,
         looks_like: looks_like(mean_met, hr_average),
+        kind: None,
+        title: None,
         mean_met: mean_met.map(round1),
         peak_met: inside.iter().copied().reduce(f64::max).map(round1),
         hr_average: hr_average.map(round1),
@@ -592,10 +670,137 @@ mod tests {
                 steps: 900,
             }])
             .unwrap();
-        let with = a.with_phone(&phone);
+        let with = a.serve(&phone, &HealthData::default());
         assert_eq!(with.steps.sources, vec!["motion", "met", "phone"]);
         assert_eq!(with.steps.hours[0].phone, Some(900));
         assert_eq!(a.steps.hours[0].phone, None, "the cached one unchanged");
+    }
+
+    fn health_with(workouts: Vec<crate::health::Workout>, weights: Vec<(i64, f64)>) -> HealthData {
+        HealthData {
+            workouts,
+            weights: weights
+                .into_iter()
+                .map(|(time, kg)| crate::health::Weight { time, kg })
+                .collect(),
+            ..HealthData::default()
+        }
+    }
+
+    fn hc(start: i64, end: i64, kind: &str) -> crate::health::Workout {
+        crate::health::Workout {
+            start,
+            end,
+            kind: kind.into(),
+            title: Some(format!("My {kind}")),
+        }
+    }
+
+    #[test]
+    fn health_connect_names_the_rings_workouts_and_adds_the_ones_it_missed() {
+        // A run the ring found from movement (T0 → T0+30 min) and, later,
+        // weights it couldn't see, with the heart rate up.
+        let ev = vec![
+            mets(600, &[8.0; 10]),
+            mets(1200, &[8.0; 10]),
+            mets(1800, &[8.0; 10]),
+            (7300, TAG_IBI, json!({ "hr_bpm": [120, 130] })),
+        ];
+        let a = Activity::build(&rows(ev));
+        assert_eq!(a.sessions.len(), 1);
+        let health = health_with(
+            vec![
+                hc(T0 + 60, T0 + 1700, "running"),
+                hc(T0 + 7200, T0 + 9000, "strength_training"),
+            ],
+            vec![],
+        );
+        let served = a.serve(&PhoneSteps::default(), &health);
+        let got: Vec<_> = served
+            .sessions
+            .iter()
+            .map(|s| (s.source, s.kind.as_deref(), s.looks_like))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("health", Some("strength_training"), "strength"),
+                ("movement", Some("running"), "running"),
+            ]
+        );
+        assert_eq!(
+            served.sessions[0].hr_average,
+            Some(125.0),
+            "the ring's heart rate"
+        );
+        assert_eq!(served.sessions[1].title.as_deref(), Some("My running"));
+        assert!(a.sessions[0].kind.is_none(), "the cached one unchanged");
+    }
+
+    #[test]
+    fn a_workout_barely_overlapping_is_another_one() {
+        let a = Activity::build(&rows(vec![mets(600, &[8.0; 10]), mets(1200, &[8.0; 10])]));
+        // The ring's run ends at T0+20 min; this walk starts at T0+18 min.
+        let health = health_with(vec![hc(T0 + 1080, T0 + 3600, "walking")], vec![]);
+        let served = a.serve(&PhoneSteps::default(), &health);
+        assert_eq!(served.sessions.len(), 2);
+    }
+
+    #[test]
+    fn the_newest_weight_counts_calories() {
+        let ev = vec![
+            mets(600, &[4.0; 10]),
+            (5, TAG_USER, json!({ "weight_kg": 80 })),
+        ];
+        let a = Activity::build(&rows(ev));
+        assert_eq!((a.weight_kg, a.weight_source), (Some(80.0), Some("ring")));
+        let kcal = |a: &Activity| a.buckets.iter().filter_map(|b| b.active_kcal).sum::<f64>();
+        let ring_kcal = kcal(&a);
+        // Weighed on a scale later: 60 kg.
+        let later = a.serve(
+            &PhoneSteps::default(),
+            &health_with(vec![], vec![(T0 + 99, 60.0)]),
+        );
+        assert_eq!(
+            (later.weight_kg, later.weight_source),
+            (Some(60.0), Some("health"))
+        );
+        assert!((kcal(&later) - ring_kcal * 60.0 / 80.0).abs() < 0.5);
+        // Weighed before the ring's profile was set: the ring's stands.
+        let earlier = a.serve(
+            &PhoneSteps::default(),
+            &health_with(vec![], vec![(T0 - 99, 60.0)]),
+        );
+        assert_eq!(earlier.weight_source, Some("ring"));
+        // No ring profile: the measurement is all there is.
+        let bare = Activity::build(&rows(vec![mets(600, &[4.0; 10])]));
+        let served = bare.serve(
+            &PhoneSteps::default(),
+            &health_with(vec![], vec![(T0 - 99, 70.0)]),
+        );
+        assert_eq!(served.weight_kg, Some(70.0));
+        assert!(kcal(&served) > 0.0);
+    }
+
+    #[test]
+    fn the_phones_calories_and_distance_are_served_by_the_hour() {
+        let a = Activity::build(&rows(vec![mets(600, &[3.0; 10])]));
+        let hour = a.steps.hours[0].start;
+        let health = HealthData {
+            active_kcal: BTreeMap::from([(hour, 210.04)]),
+            distance: BTreeMap::from([(hour, 800.0)]),
+            ..HealthData::default()
+        };
+        let served = a.serve(&PhoneSteps::default(), &health);
+        assert_eq!(
+            served.phone_kcal,
+            vec![HourKcal {
+                start: hour,
+                kcal: 210.0
+            }]
+        );
+        assert_eq!(served.steps.hours[0].distance_m, 800.0);
+        assert!(served.steps.hours[0].distance_measured);
     }
 
     #[test]

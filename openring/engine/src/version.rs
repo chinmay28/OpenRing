@@ -22,4 +22,7 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 4: exports of the database (`/api/data/export`).
 /// 5: activity (`/api/activity`), the ring's measurements (`/api/ring/features`),
 ///    factory reset and re-decoding on request.
-pub const API_LEVEL: u32 = 5;
+/// 6: Health Connect beyond steps (`/_engine/health`): workouts labelling and
+///    adding to activity's, measured weight and distance, the phone's
+///    calories; weights over time (`/api/body`).
+pub const API_LEVEL: u32 = 6;
