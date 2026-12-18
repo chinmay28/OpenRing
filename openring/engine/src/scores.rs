@@ -781,6 +781,7 @@ mod tests {
                 temperature: Some(35.4),
                 temperature_deviation: (day > 0).then_some(0.1),
                 spo2_average: None,
+                breathing_dips_per_hour: None,
                 baselines: Baselines {
                     hr_lowest: base(47.0),
                     hrv_average: base(58.0),
@@ -794,6 +795,7 @@ mod tests {
                 ..Default::default()
             },
             scores: Scores::default(),
+            spo2: None,
         }
     }
 

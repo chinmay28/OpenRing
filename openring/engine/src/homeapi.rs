@@ -554,6 +554,7 @@ pub(crate) mod tests {
             temperature: Some(35.4),
             temperature_deviation: None,
             spo2_average: None,
+            breathing_dips_per_hour: None,
             baselines: Baselines::default(),
         }
     }

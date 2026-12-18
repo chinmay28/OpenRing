@@ -40,6 +40,8 @@ export interface Summary {
   temperature: number | null;
   temperature_deviation: number | null;
   spo2_average: number | null;
+  /** Dips of 3 points or more in blood oxygen, per hour asleep: an estimate. */
+  breathing_dips_per_hour: number | null;
   baselines: Baselines;
 }
 
@@ -79,9 +81,26 @@ export interface Stages {
 export interface Contributor { key: string; weight: number; score: number | null; value: number | null }
 export interface Score { score: number; contributors: Contributor[]; provisional: boolean }
 
+/**
+ * A night's blood oxygen (`engine/src/spo2.rs`). `percent`: the ring's own
+ * percentages; `ratio`: converted from its red/infrared ratios with
+ * upstream's calibration. `below_90` is a 0–1 share of the readings.
+ */
+export interface Spo2 {
+  source: 'percent' | 'ratio';
+  average: number;
+  lowest: number;
+  below_90: number;
+  readings: number;
+  dips: number;
+  dips_per_hour: number;
+  breathing: 'few' | 'some' | 'frequent';
+}
+
 export interface Night extends Summary {
   stages: Stages | null;
   scores: { sleep: Score | null; readiness: Score | null };
+  spo2: Spo2 | null;
   series: { hr: Series; hrv: Series; temperature: Series; spo2: Series };
 }
 
@@ -273,7 +292,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 9;
+export const API_LEVEL = 10;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
