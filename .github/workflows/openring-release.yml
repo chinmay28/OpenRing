@@ -1,0 +1,214 @@
+name: Open Ring release
+
+# Publishes a GitHub release of Open Ring: the Android app and the desktop
+# engine (`openring serve`). The same gate as CountRoster's and SandHarbor's:
+#
+#   * push to `main`             — releases the version that commit builds, but
+#                                  only when openring/CHANGELOG.md has a
+#                                  `## <that version>` section; any other push
+#                                  to main is skipped
+#   * push a `v*` tag
+#   * push a `release/v*` branch — where tag pushes aren't allowed; the release
+#                                  creates the tag
+#   * run it by hand, naming the tag
+#
+# A tag the changelog doesn't name fails rather than publishing made-up notes.
+#
+# Assets (names are a contract with the README's install steps):
+#   openring-android.apk          signed with OPENRING_ANDROID_* or the shared
+#                                 ANDROID_KEYSTORE_* pair (alias `harbor`), else
+#                                 the runner's debug key, with a warning
+#   openring-linux-amd64          the desktop engine, with the web client embedded
+#   openring-linux-arm64
+# each with a `.sha256` beside it.
+#
+# The version is `vYEAR.MONTH.<commit count>` (openring/scripts/version.mjs),
+# upstream's commits included, so every checkout is `fetch-depth: 0`, and the
+# release refuses a tag that isn't the version its commit builds.
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+      - 'release/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release this ref as (e.g. v2026.12.215); created if absent'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  gate:
+    name: Is this a release?
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+      tag: ${{ steps.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version's patch number is the commit count
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve the tag and check the changelog names it
+        id: gate
+        run: |
+          set -euo pipefail
+          version="$(node openring/scripts/version.mjs)"
+          case "$GITHUB_REF" in
+            refs/tags/*)          tag="${GITHUB_REF#refs/tags/}" ;;
+            refs/heads/release/*) tag="${GITHUB_REF#refs/heads/release/}" ;;
+            refs/heads/main)      tag="$version" ;;
+            *)                    tag="${{ inputs.tag }}" ;;
+          esac
+          [ -n "$tag" ] || { echo "::error::no tag to release ($GITHUB_REF)"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if grep -qE "^## $tag([^0-9.]|\$)" openring/CHANGELOG.md; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "no '## $tag' section in openring/CHANGELOG.md: not a release commit"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::openring/CHANGELOG.md has no '## $tag' section."
+            exit 1
+          fi
+          if [ "$version" != "$tag" ]; then
+            echo "::error::tag $tag is not the version this commit builds ($version); tag the commit whose count matches."
+            exit 1
+          fi
+
+  notes:
+    name: Create the release
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Notes from the changelog
+        run: |
+          set -euo pipefail
+          awk -v tag="$TAG" '
+            $0 ~ "^## " tag "([^0-9.]|$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' openring/CHANGELOG.md > release-notes.md
+          [ -s release-notes.md ] || { echo "::error::the '## $TAG' section is empty."; exit 1; }
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Open Ring $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Open Ring $TAG" --notes-file release-notes.md
+          fi
+
+  desktop:
+    name: Desktop engine (${{ matrix.arch }})
+    needs: [gate, notes]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch upstream open_oura (for the upstream commit stamp)
+        run: |
+          git remote add upstream https://github.com/Th0rgal/open_oura.git
+          git fetch --no-tags upstream main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Build the web client
+        working-directory: openring/web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Build the engine
+        working-directory: openring
+        run: |
+          set -euo pipefail
+          [ "$(node scripts/version.mjs)" = "$TAG" ] || { echo "::error::built version is not $TAG"; exit 1; }
+          env $(node scripts/version.mjs --cargo-env) cargo build --release --locked --features ble --bin openring
+          mkdir -p dist
+          cp target/release/openring "dist/openring-linux-${{ matrix.arch }}"
+          strip "dist/openring-linux-${{ matrix.arch }}"
+          (cd dist && sha256sum "openring-linux-${{ matrix.arch }}" > "openring-linux-${{ matrix.arch }}.sha256")
+      - name: Attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" openring/dist/openring-linux-* --clobber
+
+  android:
+    name: Android app
+    needs: [gate, notes]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+      KEYSTORE_B64: ${{ secrets.OPENRING_ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - name: Check for a signing key
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::no OPENRING_ANDROID_KEYSTORE_BASE64 (or shared ANDROID_KEYSTORE_BASE64) secret: the APK is signed with the runner's debug key and will not install over a release signed otherwise."
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # versionCode is the commit count
+      - name: Fetch upstream open_oura (for the upstream commit stamp)
+        run: |
+          git remote add upstream https://github.com/Th0rgal/open_oura.git
+          git fetch --no-tags upstream main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK
+        run: sdkmanager "ndk;28.2.13676358"
+      - name: Build the APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          OPENRING_KEYSTORE_PASSWORD: ${{ secrets.OPENRING_ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OPENRING_KEY_ALIAS: ${{ secrets.OPENRING_ANDROID_KEY_ALIAS || secrets.ANDROID_KEY_ALIAS || 'harbor' }}
+          OPENRING_KEY_PASSWORD: ${{ secrets.OPENRING_ANDROID_KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ]; then
+            export OPENRING_KEYSTORE="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$OPENRING_KEYSTORE"
+          fi
+          openring/scripts/build-android.sh assembleRelease
+          rm -f "$RUNNER_TEMP/release.keystore"
+          apk=openring/android/app/build/outputs/apk/release/app-release.apk
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner"
+          "$apksigner" verify "$apk"
+          mkdir -p dist
+          cp "$apk" dist/openring-android.apk
+          (cd dist && sha256sum openring-android.apk > openring-android.apk.sha256)
+      - name: Attach it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/openring-android.apk dist/openring-android.apk.sha256 --clobber

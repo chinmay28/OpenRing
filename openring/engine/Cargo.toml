@@ -30,10 +30,19 @@ ble = ["oura-link/ble"]
 oura-protocol = { path = "../../crates/oura-protocol" }
 oura-link = { path = "../../crates/oura-link", default-features = false }
 oura-store = { path = "../../crates/oura-store" }
+oura-analysis = { path = "../../crates/oura-analysis" }
 # Same version as oura-store's, so the two share one bundled SQLite.
 rusqlite = { version = "0.31", features = ["bundled"] }
 async-trait = "0.1"
+base64 = "0.22"
 axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false }
+# The web client (`../web/dist`), inside the binary. A build without it serves
+# a page saying how to build it.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# ring rather than aws-lc: it cross-compiles for Android with the NDK clang alone.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
 clap = { version = "4", features = ["derive"] }
 getrandom = "0.3"
 hex = "0.4"

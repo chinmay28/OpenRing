@@ -1,123 +1,175 @@
 package io.github.chinmay28.openring
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import androidx.core.net.toUri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.format.DateUtils
-import android.view.LayoutInflater
 import android.view.View
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import io.github.chinmay28.openring.core.Endpoint
 import io.github.chinmay28.openring.core.EngineClient
+import io.github.chinmay28.openring.core.Pages
 
 /**
- * The ring screen: what the engine knows about the ring, and Sync now.
- * Phase 3 puts the web dashboard here, in a WebView; this stays the shell's
- * view of the ring until then. Without a ring and key, it hands over to the
- * first screen.
+ * The app's screens: the web client the engine serves, in a WebView that
+ * carries the engine's cookie and shows nothing but the engine's pages
+ * ([Pages]). Without a ring and key it hands over to the first screen.
+ * The page reaches the shell through [Bridge], only for what a page cannot
+ * do itself.
  */
 class MainActivity : ComponentActivity() {
     private val io = Screens.io()
-    private val main = Handler(Looper.getMainLooper())
-    private lateinit var facts: LinearLayout
+    private lateinit var web: WebView
+    private lateinit var panel: View
     private lateinit var status: TextView
-    private lateinit var sync: Button
-    private var resumed = false
+    private lateinit var retry: Button
 
+    /** The engine the page was loaded from; a restarted engine has a new port and secret. */
+    private var loaded: Endpoint? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        facts = findViewById(R.id.facts)
+        web = findViewById(R.id.web)
+        panel = findViewById(R.id.panel)
         status = findViewById(R.id.status)
-        sync = findViewById(R.id.sync)
-        Screens.footer(this)
-        sync.setOnClickListener { startSync() }
-        findViewById<Button>(R.id.setup).setOnClickListener { startActivity(Intent(this, SetupActivity::class.java)) }
+        retry = findViewById(R.id.retry)
+        retry.setOnClickListener { start() }
+
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+        }
+        web.webViewClient = Client()
+        web.addJavascriptInterface(Bridge(), BRIDGE)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web.canGoBack()) {
+                    web.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
     }
 
     override fun onResume() {
         super.onResume()
-        resumed = true
-        refresh()
-    }
-
-    override fun onPause() {
-        resumed = false
-        main.removeCallbacksAndMessages(null)
-        super.onPause()
+        start()
     }
 
     override fun onDestroy() {
         io.shutdown()
+        web.destroy()
         super.onDestroy()
     }
 
-    private fun refresh(): Unit = background(io, { RingStatus.parse(EngineClient(engine()).ring().orThrow().body) }) { r ->
-        r.onSuccess(::show).onFailure {
-            say(getString(R.string.engine_failed, it.message), error = true)
-            sync.text = getString(R.string.retry)
-            sync.isEnabled = true
-            sync.setOnClickListener { refresh() }
-        }
-    }
-
-    private fun startSync() {
-        sync.isEnabled = false
-        background(io, {
-            EngineHost.get(this).awaitRelay()
-            EngineClient(engine()).startSync()
-        }) { refresh() }
-    }
-
-    private fun show(ring: RingStatus) {
-        if (!ring.isSetUp) {
-            startActivity(Intent(this, SetupActivity::class.java))
-            finish()
-            return
-        }
-        val unknown = getString(R.string.ring_unknown)
-        facts.removeAllViews()
-        fact(R.string.ring_serial, ring.serial ?: unknown)
-        fact(R.string.ring_firmware, ring.firmware ?: unknown)
-        fact(R.string.ring_battery, ring.batteryPercent?.let { "$it%" } ?: unknown)
-        fact(
-            R.string.ring_last_sync,
-            ring.lastSyncUnix?.let { DateUtils.getRelativeTimeSpanString(it * 1000).toString() } ?: getString(R.string.ring_never),
-        )
-        fact(R.string.ring_events, "%,d".format(ring.events))
-
-        val s = ring.sync
-        sync.text = getString(R.string.sync_now)
-        sync.setOnClickListener { startSync() }
-        sync.isEnabled = !s.running
-        when {
-            s.running -> {
-                say(getString(R.string.sync_running, listOfNotNull(s.phase, s.eventsSynced?.toString()).joinToString(" · ")))
-                if (resumed) main.postDelayed({ refresh() }, POLL_MS)
+    /** Make sure an engine runs and the page is its; send a ring-less install to the first screen. */
+    private fun start() {
+        if (loaded == null) busy(getString(R.string.engine_starting))
+        EngineHost.get(this).whenReady(onReady = { ep ->
+            background(io, { RingStatus.parse(EngineClient(ep).ring().orThrow().body) }) { r ->
+                r.onSuccess { ring ->
+                    if (!ring.isSetUp) {
+                        startActivity(Intent(this, SetupActivity::class.java))
+                        finish()
+                    } else if (ep != loaded) {
+                        load(ep)
+                    }
+                }.onFailure { failed(it) }
             }
-            s.state == "failed" -> say(getString(R.string.sync_failed, s.error ?: ""), error = true)
-            s.state == "succeeded" && s.lastInserted != null -> say(getString(R.string.sync_done, s.lastInserted))
-            else -> say(null)
+        }, onError = ::failed)
+    }
+
+    private fun load(ep: Endpoint) {
+        val cookies = CookieManager.getInstance()
+        cookies.setCookie(ep.baseUrl, ep.cookie)
+        cookies.flush()
+        loaded = ep
+        web.clearHistory()
+        web.loadUrl(ep.baseUrl + "/")
+    }
+
+    private fun busy(message: String) {
+        panel.visibility = View.VISIBLE
+        findViewById<ProgressBar>(R.id.progress).visibility = View.VISIBLE
+        retry.visibility = View.GONE
+        status.text = message
+        status.setTextColor(getColor(R.color.openring_muted))
+    }
+
+    private fun failed(t: Throwable) {
+        loaded = null
+        web.visibility = View.INVISIBLE
+        panel.visibility = View.VISIBLE
+        findViewById<ProgressBar>(R.id.progress).visibility = View.GONE
+        retry.visibility = View.VISIBLE
+        status.text = getString(R.string.engine_failed, t.message ?: t.javaClass.simpleName)
+        status.setTextColor(getColor(R.color.openring_danger))
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            val engine = loaded ?: return true
+            if (Pages.isEngine(url, engine)) return false
+            if (Pages.opensInBrowser(url)) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+            }
+            return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (loaded != null && Pages.isEngine(url, loaded!!)) {
+                web.visibility = View.VISIBLE
+                panel.visibility = View.GONE
+            }
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            // The engine went away under the page: start (or find) one again.
+            if (request.isForMainFrame) failed(IllegalStateException(error.description.toString()))
         }
     }
 
-    private fun fact(label: Int, value: String) {
-        val row = LayoutInflater.from(this).inflate(R.layout.fact, facts, false)
-        row.findViewById<TextView>(R.id.label).setText(label)
-        row.findViewById<TextView>(R.id.value).text = value
-        facts.addView(row)
+    /**
+     * `window.OpenRingNative` in the page. Calls arrive on a WebView thread;
+     * each is moved to the main thread and answered only while the WebView
+     * shows one of the engine's pages.
+     */
+    private inner class Bridge {
+        private fun onPage(action: () -> Unit) = runOnUiThread {
+            val engine = loaded
+            if (engine != null && Pages.isEngine(web.url, engine)) action()
+        }
+
+        /** Set the ring up again: another ring, or a new key. */
+        @JavascriptInterface
+        fun openSetup() = onPage { startActivity(Intent(this@MainActivity, SetupActivity::class.java)) }
+
+        /** The developer badge, full screen, as on the first screen. */
+        @JavascriptInterface
+        fun flashBadge() = onPage { DevBadge.flash(this@MainActivity) }
+
     }
 
-    private fun say(message: String?, error: Boolean = false) {
-        status.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
-        status.text = message
-        status.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
-    }
-
-    companion object {
-        private const val POLL_MS = 1_000L
+    private companion object {
+        /** The bridge's name in the page; `web/src/native.ts` is its other half. */
+        const val BRIDGE = "OpenRingNative"
     }
 }

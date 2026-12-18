@@ -63,7 +63,7 @@ async fn http(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16,
 async fn the_shell_contract_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
     let (mut child, ready) = start(dir.path());
-    assert_eq!(ready.api, 1);
+    assert_eq!(ready.api, openring_engine::version::API_LEVEL);
     let port = ready.port;
 
     // Nothing without the secret.

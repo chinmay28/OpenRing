@@ -90,13 +90,15 @@ fn main() -> ExitCode {
             scan_timeout: Duration::from_secs(scan_timeout),
         });
         let engine = Engine::new(data, link, None);
+        engine.spawn_homeapi_loop();
         let listener = tokio::net::TcpListener::bind((host.as_str(), port))
             .await
             .map_err(|e| format!("listening on {host}:{port}: {e}"))?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
         eprintln!(
-            "openring {} on http://{} (send \"Authorization: Bearer {secret}\")",
+            "openring {}: open http://{addr}/_login?token={secret} in a browser \
+             (or send \"Authorization: Bearer {secret}\")",
             version::VERSION,
-            listener.local_addr().map_err(|e| e.to_string())?
         );
         api::serve(listener, engine, gate)
             .await

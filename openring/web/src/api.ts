@@ -1,0 +1,204 @@
+/**
+ * The engine's API, as the client sees it. The shapes are the engine's
+ * (`engine/src/api.rs`, `nights.rs`, `live.rs`), pinned on that side by
+ * `tests/api.rs` and `nights::tests::a_night_as_json`: change both together.
+ *
+ * The client holds no domain logic: nights, baselines and stages all come
+ * computed from the engine.
+ */
+
+export type Point = [unix: number, value: number];
+export interface Series { points: Point[] }
+
+export interface Baseline { mean: number; nights: number }
+export interface Baselines {
+  hr_lowest: Baseline | null;
+  hrv_average: Baseline | null;
+  temperature: Baseline | null;
+  total_sleep_s: Baseline | null;
+}
+
+export interface Summary {
+  id: number;
+  start_unix: number;
+  end_unix: number;
+  time_in_bed_s: number;
+  total_sleep_s: number | null;
+  efficiency: number | null;
+  hr_lowest: number | null;
+  hr_average: number | null;
+  hrv_average: number | null;
+  temperature: number | null;
+  temperature_deviation: number | null;
+  spo2_average: number | null;
+  baselines: Baselines;
+}
+
+/** Stage codes, one per `epoch_s` from the night's start. */
+export const DEEP = 0, LIGHT = 1, REM = 2, AWAKE = 3;
+
+export interface Stages {
+  source: string;
+  epoch_s: number;
+  codes: number[];
+  total_sleep_s: number;
+  deep_s: number;
+  light_s: number;
+  rem_s: number;
+  awake_s: number;
+  onset_latency_s: number;
+  wake_count: number;
+  efficiency: number;
+}
+
+export interface Night extends Summary {
+  stages: Stages | null;
+  series: { hr: Series; hrv: Series; temperature: Series; spo2: Series };
+}
+
+export interface Available {
+  stages: 'ring' | 'pending';
+  hr: boolean;
+  hrv: boolean;
+  temperature: boolean;
+  spo2: boolean;
+}
+
+export interface NightList {
+  /** Oldest first. */
+  nights: Summary[];
+  undated_nights: number;
+  available: Available;
+}
+
+export interface Health { version: string; upstream_rev: string; api_level: number }
+
+export type JobState = 'idle' | 'running' | 'succeeded' | 'failed';
+export interface SyncStatus {
+  state: JobState;
+  /** While running: where it is. */
+  progress:
+    | { phase: 'connecting' | 'authenticating' | 'preparing' | 'finishing' }
+    | { phase: 'draining'; events_synced: number; bytes_left: number }
+    | null;
+  started_unix: number | null;
+  finished_unix: number | null;
+  error: string | null;
+  last_success: { finished_unix: number; report: SyncReport } | null;
+}
+export interface SyncReport {
+  serial: string;
+  events_synced: number;
+  inserted: number;
+  next_cursor: number;
+  battery_percent: number | null;
+}
+
+export interface RingSummary {
+  configured: boolean;
+  has_key: boolean;
+  address: string | null;
+  link: { kind: string; shell?: boolean; ring?: string };
+  device: {
+    serial: string;
+    hardware_id: string;
+    firmware: string;
+    api_version: string;
+    last_sync_unix: number;
+    cursor: number;
+  } | null;
+  battery: { percent: number; captured_unix: number } | null;
+  events: { total: number; decoded: number };
+  sync: SyncStatus;
+}
+
+export type LiveState = 'idle' | 'waiting' | 'connecting' | 'streaming' | 'ended' | 'failed';
+export interface LiveStatus { state: LiveState; message: string | null }
+export interface Beat { bpm: number; ibi_ms: number; unix_ms: number }
+
+export interface HomeApiConfig {
+  url: string;
+  category?: string;
+  every_minutes?: number;
+  backup_key?: boolean;
+}
+export interface PushReport { written: number; unchanged: number }
+export interface HomeApiStatus {
+  configured: boolean;
+  /** The address, its password replaced. */
+  url: string | null;
+  category: string | null;
+  every_minutes: number | null;
+  backup_key: boolean;
+  last_attempt_unix: number | null;
+  last_success_unix: number | null;
+  last_error: string | null;
+  last_report: PushReport | null;
+}
+
+/** The API minimum this client needs (`version::API_LEVEL`). */
+export const API_LEVEL = 2;
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface Api {
+  health(): Promise<Health>;
+  ring(): Promise<RingSummary>;
+  syncStatus(): Promise<SyncStatus>;
+  startSync(): Promise<SyncStatus>;
+  nights(): Promise<NightList>;
+  night(id: number): Promise<Night>;
+  homeapi(): Promise<HomeApiStatus>;
+  setHomeapi(config: HomeApiConfig): Promise<{ version: string }>;
+  clearHomeapi(): Promise<void>;
+  pushHomeapi(): Promise<PushReport>;
+  /** Live heart rate; call the returned function to stop. */
+  live(on: { status(s: LiveStatus): void; beat(b: Beat): void }): () => void;
+}
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+type Source = (url: string) => Pick<EventSource, 'addEventListener' | 'close'>;
+
+/** The engine at this page's origin (the cookie the shell set rides along). */
+export function httpApi(
+  fetcher: Fetch = (i, init) => fetch(i, init),
+  source: Source = (url) => new EventSource(url),
+): Api {
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const init: RequestInit = { method, credentials: 'same-origin' };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      init.headers = { 'Content-Type': 'application/json' };
+    }
+    const res = await fetcher(path, init);
+    const text = await res.text();
+    const answer: unknown = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      const msg = (answer as { error?: string } | null)?.error ?? `${res.status}`;
+      throw new ApiError(res.status, msg);
+    }
+    return answer as T;
+  }
+  return {
+    health: () => call('GET', '/api/health'),
+    ring: () => call('GET', '/api/ring'),
+    syncStatus: () => call('GET', '/api/ring/sync'),
+    startSync: () => call('POST', '/api/ring/sync'),
+    nights: () => call('GET', '/api/nights'),
+    night: (id) => call('GET', `/api/nights/${id}`),
+    homeapi: () => call('GET', '/api/homeapi'),
+    setHomeapi: (config) => call('PUT', '/api/homeapi', config),
+    clearHomeapi: () => call('DELETE', '/api/homeapi'),
+    pushHomeapi: () => call('POST', '/api/homeapi/push'),
+    live(on) {
+      const es = source('/api/live/hr');
+      es.addEventListener('status', (e) => on.status(JSON.parse((e as MessageEvent).data)));
+      es.addEventListener('beat', (e) => on.beat(JSON.parse((e as MessageEvent).data)));
+      return () => es.close();
+    },
+  };
+}

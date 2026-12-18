@@ -10,9 +10,14 @@ use oura_store::Store;
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 
+use crate::analysis::Analysis;
 use crate::data::DataDir;
+use crate::homeapi::{self, Remote as _};
+use crate::jobs::JobState;
 use crate::jobs::{AlreadyRunning, Progress, SyncJobs};
 use crate::link::{Link, LinkStatus};
+use crate::live::{self, Limits, LiveHub, LiveState, Session, Subscription};
+use crate::nights::Timeline;
 use crate::pair::{self, PairError, PairReport};
 use crate::relay::Relay;
 use crate::sync::{self, Phase, SyncError, SyncReport};
@@ -33,6 +38,11 @@ struct Inner {
     ring_busy: tokio::sync::Mutex<()>,
     /// Override of the client's response window (tests use a short one).
     quiet: Option<Duration>,
+    analysis: Analysis,
+    live: LiveHub,
+    live_limits: Limits,
+    /// Held while a HomeAPI push or restore runs: one at a time.
+    homeapi_busy: std::sync::Mutex<()>,
 }
 
 /// What `/api/ring` reports.
@@ -80,21 +90,30 @@ impl Engine {
                 jobs: SyncJobs::default(),
                 ring_busy: tokio::sync::Mutex::new(()),
                 quiet: None,
+                analysis: Analysis::default(),
+                live: LiveHub::default(),
+                live_limits: Limits::default(),
+                homeapi_busy: std::sync::Mutex::new(()),
             }),
         }
     }
 
+    fn configure(self, f: impl FnOnce(&mut Inner)) -> Engine {
+        let mut i = Arc::try_unwrap(self.inner)
+            .ok()
+            .expect("configure the engine before it is shared");
+        f(&mut i);
+        Engine { inner: Arc::new(i) }
+    }
+
     /// Use a shorter response window than upstream's default (tests only).
     pub fn with_quiet(self, quiet: Duration) -> Engine {
-        let i = Arc::try_unwrap(self.inner)
-            .ok()
-            .expect("with_quiet before the engine is shared");
-        Engine {
-            inner: Arc::new(Inner {
-                quiet: Some(quiet),
-                ..i
-            }),
-        }
+        self.configure(|i| i.quiet = Some(quiet))
+    }
+
+    /// Live streams' segment and cap (tests use short ones).
+    pub fn with_live_limits(self, limits: Limits) -> Engine {
+        self.configure(|i| i.live_limits = limits)
     }
 
     pub fn data(&self) -> &DataDir {
@@ -140,6 +159,129 @@ impl Engine {
         let result = pair::run(&client, existing, |k| inner.data.save_key(k)).await;
         client.transport().close().await;
         result
+    }
+
+    /// The nights in the database, recomputed only when it has changed.
+    pub async fn nights(&self) -> Result<Arc<Timeline>, String> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || inner.analysis.timeline(&inner.data.db_path()))
+            .await
+            .map_err(|e| format!("analysis thread: {e}"))?
+    }
+
+    /// Watch the ring's live heart rate: joins the running stream, or starts
+    /// one. The stream ends when every subscription is dropped.
+    pub fn live_hr(&self) -> Subscription {
+        let inner = self.inner.clone();
+        self.inner.live.join(move |session| {
+            tokio::spawn(live_once(inner, session));
+        })
+    }
+
+    /// The HomeAPI copy's settings (password redacted) and its last push.
+    pub fn homeapi_status(&self) -> std::io::Result<HomeApiStatus> {
+        let data = &self.inner.data;
+        let config: Option<homeapi::Config> = data.read_json(HOMEAPI_CONFIG)?;
+        let pushed: homeapi::Pushed = data.read_json(HOMEAPI_STATE)?.unwrap_or_default();
+        Ok(HomeApiStatus {
+            configured: config.is_some(),
+            url: config
+                .as_ref()
+                .and_then(|c| homeapi::Target::parse(&c.url).ok())
+                .map(|t| t.redacted()),
+            category: config.as_ref().map(|c| c.category.clone()),
+            every_minutes: config.as_ref().map(|c| c.every_minutes),
+            backup_key: config.as_ref().is_some_and(|c| c.backup_key),
+            last_attempt_unix: pushed.last_attempt_unix,
+            last_success_unix: pushed.last_success_unix,
+            last_error: pushed.last_error,
+            last_report: pushed.last_report,
+        })
+    }
+
+    /// Copy to the HomeAPI at `config.url` from now on: checked to answer as
+    /// a HomeAPI first. Returns its version. A new server or category starts
+    /// the copy from scratch.
+    pub async fn set_homeapi(&self, config: homeapi::Config) -> Result<String, HomeApiError> {
+        let target = config.validate().map_err(HomeApiError::Invalid)?;
+        let inner = self.inner.clone();
+        blocking(move || {
+            let version = homeapi::HttpRemote::new(target).health()?;
+            inner.data.write_json(HOMEAPI_CONFIG, &config)?;
+            Ok(version)
+        })
+        .await
+    }
+
+    /// Stop copying (what is on the server stays there).
+    pub fn clear_homeapi(&self) -> std::io::Result<()> {
+        self.inner.data.remove_json(HOMEAPI_CONFIG)?;
+        self.inner.data.remove_json(HOMEAPI_STATE)
+    }
+
+    /// Copy what changed to HomeAPI now.
+    pub async fn push_homeapi(&self) -> Result<homeapi::PushReport, HomeApiError> {
+        let inner = self.inner.clone();
+        blocking(move || push_homeapi_blocking(&inner)).await
+    }
+
+    /// Set the ring up from what a HomeAPI holds (`openring-ring`): its
+    /// address and name, and its key if one was copied. Keeps the HomeAPI
+    /// settings, so the copy carries on from this install. Returns whether
+    /// a key came back (without one, the ring still needs pairing).
+    pub async fn restore_from_homeapi(
+        &self,
+        config: homeapi::Config,
+    ) -> Result<bool, HomeApiError> {
+        let target = config.validate().map_err(HomeApiError::Invalid)?;
+        let inner = self.inner.clone();
+        blocking(move || {
+            let _busy = inner
+                .homeapi_busy
+                .try_lock()
+                .map_err(|_| HomeApiError::Busy)?;
+            let backup = homeapi::restore(&homeapi::HttpRemote::new(target), &config.category)?;
+            let ring = crate::data::RingConfig {
+                address: backup.address,
+                name: backup.name,
+            };
+            ring.validate().map_err(HomeApiError::Invalid)?;
+            if let Some(k) = &backup.key {
+                let key = crate::data::parse_key(k).map_err(HomeApiError::Invalid)?;
+                inner.data.save_key(&key)?;
+            }
+            inner.data.save_ring(&ring)?;
+            inner.data.write_json(HOMEAPI_CONFIG, &config)?;
+            Ok(backup.key.is_some())
+        })
+        .await
+    }
+
+    /// Push to HomeAPI whenever its interval has passed since the last
+    /// attempt, checking once a minute, for as long as the engine runs. The
+    /// schedule lives in `homeapi-state.json`, so an engine that was not
+    /// running at the due time pushes at its next check.
+    pub fn spawn_homeapi_loop(&self) -> tokio::task::JoinHandle<()> {
+        let inner = self.inner.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                let inner = inner.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if homeapi_due(&inner.data, crate::sync::unix_now() as i64) {
+                        if let Err(e) = push_homeapi_blocking(&inner) {
+                            tracing::warn!("homeapi: {e}");
+                        }
+                    }
+                })
+                .await;
+            }
+        })
+    }
+
+    pub fn live_status(&self) -> live::LiveStatus {
+        self.inner.live.status()
     }
 
     /// What is known about the ring, from the files and the database. Reads
@@ -212,6 +354,171 @@ fn latest_battery(data: &DataDir, serial: &str) -> rusqlite::Result<Option<Batte
     .optional()
 }
 
+async fn live_once(inner: Arc<Inner>, session: Session) {
+    let fail = |m: String| session.status(LiveState::Failed, Some(m));
+    let ring = match inner.data.ring() {
+        Ok(Some(r)) => r,
+        Ok(None) => return fail("no ring set up yet".into()),
+        Err(e) => return fail(e.to_string()),
+    };
+    let key = match inner.data.key() {
+        Ok(Some(k)) => k,
+        Ok(None) => return fail("no auth key for the ring yet".into()),
+        Err(e) => return fail(e.to_string()),
+    };
+    let _busy = match inner.ring_busy.try_lock() {
+        Ok(b) => b,
+        Err(_) => {
+            session.status(LiveState::Waiting, Some("a sync is using the ring".into()));
+            let b = inner.ring_busy.lock().await;
+            if !session.wanted() {
+                return session.status(LiveState::Ended, Some("nobody is watching".into()));
+            }
+            b
+        }
+    };
+    session.status(LiveState::Connecting, None);
+    let conn = match inner.link.open(&ring).await {
+        Ok(c) => c,
+        Err(e) => return fail(e.to_string()),
+    };
+    let client = match inner.quiet {
+        Some(q) => OuraClient::new(conn).with_quiet(q),
+        None => OuraClient::new(conn),
+    };
+    match client.authenticate(&key).await {
+        Ok(_) => {
+            // A sync asked for while streaming takes the ring at the next segment.
+            let no_sync = || inner.jobs.status().state != JobState::Running;
+            live::stream(&client, &session, inner.live_limits, no_sync).await;
+        }
+        Err(e) => fail(e.to_string()),
+    }
+    client.transport().close().await;
+}
+
+/// The HomeAPI settings and the push's memory, in the data directory.
+const HOMEAPI_CONFIG: &str = "homeapi.json";
+const HOMEAPI_STATE: &str = "homeapi-state.json";
+
+/// What `/api/homeapi` reports. The address's password is never in it.
+#[derive(Debug, Serialize)]
+pub struct HomeApiStatus {
+    pub configured: bool,
+    pub url: Option<String>,
+    pub category: Option<String>,
+    pub every_minutes: Option<u32>,
+    pub backup_key: bool,
+    pub last_attempt_unix: Option<i64>,
+    pub last_success_unix: Option<i64>,
+    pub last_error: Option<String>,
+    pub last_report: Option<homeapi::PushReport>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HomeApiError {
+    #[error("no HomeAPI set up")]
+    NotConfigured,
+    #[error("a HomeAPI copy is already running")]
+    Busy,
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Remote(#[from] homeapi::RemoteError),
+    #[error(transparent)]
+    Restore(#[from] homeapi::RestoreError),
+    #[error("{0}")]
+    Engine(String),
+}
+
+impl From<std::io::Error> for HomeApiError {
+    fn from(e: std::io::Error) -> HomeApiError {
+        HomeApiError::Engine(e.to_string())
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, HomeApiError> + Send + 'static,
+) -> Result<T, HomeApiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| HomeApiError::Engine(format!("homeapi thread: {e}")))?
+}
+
+fn homeapi_due(data: &DataDir, now: i64) -> bool {
+    let Ok(Some(config)) = data.read_json::<homeapi::Config>(HOMEAPI_CONFIG) else {
+        return false;
+    };
+    let last = data
+        .read_json::<homeapi::Pushed>(HOMEAPI_STATE)
+        .ok()
+        .flatten()
+        .and_then(|p| p.last_attempt_unix);
+    last.is_none_or(|t| now - t >= i64::from(config.every_minutes) * 60)
+}
+
+/// One push, start to end: the nights, the ring, what changed.
+fn push_homeapi_blocking(inner: &Inner) -> Result<homeapi::PushReport, HomeApiError> {
+    let _busy = inner
+        .homeapi_busy
+        .try_lock()
+        .map_err(|_| HomeApiError::Busy)?;
+    let data = &inner.data;
+    let config: homeapi::Config = data
+        .read_json(HOMEAPI_CONFIG)?
+        .ok_or(HomeApiError::NotConfigured)?;
+    let target = config.validate().map_err(HomeApiError::Invalid)?;
+    let remote = homeapi::HttpRemote::new(target.clone());
+    let timeline = inner
+        .analysis
+        .timeline(&data.db_path())
+        .map_err(HomeApiError::Engine)?;
+    let nights: Vec<_> = timeline.nights.iter().map(|n| n.summary.clone()).collect();
+    let backup = data.ring()?.map(|r| homeapi::RingBackup {
+        address: r.address,
+        name: r.name,
+        key: None,
+    });
+    let backup = match backup {
+        Some(mut b) if config.backup_key => {
+            b.key = data.key()?.map(hex::encode);
+            Some(b)
+        }
+        b => b,
+    };
+    let entries = homeapi::entries(&nights, &ring_facts(data), backup.as_ref());
+    let mut pushed: homeapi::Pushed = data.read_json(HOMEAPI_STATE)?.unwrap_or_default();
+    let result = homeapi::push(
+        &remote,
+        &config,
+        &target,
+        &entries,
+        &mut pushed,
+        crate::sync::unix_now() as i64,
+    );
+    data.write_json(HOMEAPI_STATE, &pushed)?;
+    Ok(result?)
+}
+
+/// What the store knows about the ring, for `openring-latest`.
+fn ring_facts(data: &DataDir) -> homeapi::RingFacts {
+    let Ok(store) = Store::open_read_only(data.db_path()) else {
+        return homeapi::RingFacts::default();
+    };
+    let Ok(Some((serial, _hw, firmware, _api, _mac, _updated, last_sync, _cursor))) =
+        store.device_info()
+    else {
+        return homeapi::RingFacts::default();
+    };
+    let battery = latest_battery(data, &serial).ok().flatten();
+    homeapi::RingFacts {
+        serial: Some(serial),
+        firmware: Some(firmware),
+        battery_percent: battery.map(|b| b.percent),
+        last_sync_unix: Some(last_sync),
+    }
+}
+
 async fn sync_once(inner: Arc<Inner>, progress: Progress) -> Result<SyncReport, SyncError> {
     let ring = inner
         .data
@@ -249,7 +556,16 @@ async fn sync_once(inner: Arc<Inner>, progress: Progress) -> Result<SyncReport, 
         })
     })
     .await;
-    result.map_err(|e| SyncError::Engine(format!("sync thread: {e}")))?
+    let result = result.map_err(|e| SyncError::Engine(format!("sync thread: {e}")))?;
+    if result.is_ok() {
+        // New nights: copy them to HomeAPI, if there is one, in the background.
+        let inner = inner.clone();
+        tokio::task::spawn_blocking(move || match push_homeapi_blocking(&inner) {
+            Ok(_) | Err(HomeApiError::NotConfigured) => {}
+            Err(e) => tracing::warn!("homeapi after sync: {e}"),
+        });
+    }
+    result
 }
 
 #[cfg(test)]
@@ -267,6 +583,28 @@ mod tests {
         let e = Engine::new(DataDir::open(dir).unwrap(), link, Some(relay.clone()))
             .with_quiet(Duration::from_millis(20));
         (e, relay)
+    }
+
+    #[test]
+    fn homeapi_is_due_once_its_interval_has_passed() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::open(dir.path()).unwrap();
+        assert!(!homeapi_due(&data, 1_000), "not set up");
+        let config = homeapi::Config {
+            url: "http://h".into(),
+            category: "openring".into(),
+            every_minutes: 60,
+            backup_key: false,
+        };
+        data.write_json(HOMEAPI_CONFIG, &config).unwrap();
+        assert!(homeapi_due(&data, 1_000), "never pushed");
+        let pushed = homeapi::Pushed {
+            last_attempt_unix: Some(1_000),
+            ..Default::default()
+        };
+        data.write_json(HOMEAPI_STATE, &pushed).unwrap();
+        assert!(!homeapi_due(&data, 1_000 + 3_599));
+        assert!(homeapi_due(&data, 1_000 + 3_600));
     }
 
     #[tokio::test]

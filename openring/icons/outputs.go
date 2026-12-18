@@ -55,6 +55,8 @@ func images(icon, banner Art) []picture {
 		// The README's banner and the store listing's icon.
 		picture{"art/readme-banner.jpg", func() (*image.NRGBA, error) { return banner.Cover(1200, 600) }},
 		picture{"art/store-icon-512.png", func() (*image.NRGBA, error) { return icon.Cover(512, 512) }},
+		// The web client's header mark and favicon.
+		picture{"web/public/icon-192.png", func() (*image.NRGBA, error) { return icon.Cover(192, 192) }},
 	)
 }
 

@@ -67,9 +67,9 @@ impl Gate {
         }
     }
 
-    /// Compare without an early exit, so timing says nothing about how much
-    /// of a guess was right.
-    fn matches(&self, given: &str) -> bool {
+    /// Whether `given` is this launch's secret. Compared without an early
+    /// exit, so timing says nothing about how much of a guess was right.
+    pub fn matches(&self, given: &str) -> bool {
         let (a, b) = (self.secret.as_bytes(), given.as_bytes());
         a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
     }

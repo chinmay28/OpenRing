@@ -57,6 +57,24 @@ jobs:
       - name: Test
         run: env $(node scripts/version.mjs --cargo-env) cargo test --features ble
 
+  web:
+    name: Web client (types, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: openring/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: openring/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npm run build
+
   icons:
     name: Icons match the artwork (Go)
     runs-on: ubuntu-latest
@@ -90,6 +108,9 @@ jobs:
       - uses: android-actions/setup-android@v3
       - name: Install the NDK
         run: sdkmanager "ndk;28.2.13676358"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: openring

@@ -59,7 +59,7 @@ class RealEngineTest {
         val secret = Endpoint.newSecret()
         val cmd = EngineCommand(binary.path, dataDir.path, "UTC")
         val proc = EngineProcess.start(cmd.argv(), cmd.environment(secret)).also { engine = it }
-        assertEquals(1, proc.ready.api)
+        assertEquals(Ready.API_LEVEL, proc.ready.api)
         val endpoint = Endpoint(proc.ready.port, secret, proc.ready.version)
         val client = EngineClient(endpoint)
 

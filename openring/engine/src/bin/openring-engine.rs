@@ -73,6 +73,7 @@ async fn run(args: Args, gate: Gate) -> Result<(), String> {
     let relay = Relay::default();
     let link = Arc::new(RelayLink::new(relay.clone(), CONNECT_TIMEOUT));
     let engine = Engine::new(data, link, Some(relay));
+    engine.spawn_homeapi_loop();
 
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
         .await

@@ -22,20 +22,15 @@
     <string name="setup_need_bluetooth">Open Ring needs the Nearby devices permission to talk to the ring.</string>
     <string name="setup_no_chooser">This phone has no companion-device chooser.</string>
     <string name="setup_done">Done</string>
+    <string name="setup_restore_title">Or · Restore from HomeAPI</string>
+    <string name="setup_restore_body">If Open Ring copied this ring to your HomeAPI server before, set it up from there: its address, and its key if you chose to copy it.</string>
+    <string name="setup_restore_hint">http://nas.local:9999</string>
+    <string name="setup_restore">Restore</string>
+    <string name="setup_restored">Restored the ring and its key.</string>
+    <string name="setup_restored_no_key">Restored the ring. Its key wasn’t copied: pair it or import its key.</string>
 
-    <!-- The ring screen -->
-    <string name="ring_serial">Serial</string>
-    <string name="ring_firmware">Firmware</string>
-    <string name="ring_battery">Battery</string>
-    <string name="ring_last_sync">Last sync</string>
-    <string name="ring_events">Events stored</string>
-    <string name="ring_never">Never</string>
-    <string name="ring_unknown">—</string>
-    <string name="sync_now">Sync now</string>
-    <string name="sync_running">Syncing… %1$s</string>
-    <string name="sync_failed">The last sync failed: %1$s</string>
-    <string name="sync_done">Synced %1$d new events.</string>
-    <string name="ring_setup_again">Set up the ring again</string>
+    <!-- The main screen: the web client -->
+    <string name="engine_starting">Starting…</string>
     <string name="version">%1$s · open_oura %2$s</string>
 
     <!-- Background sync -->

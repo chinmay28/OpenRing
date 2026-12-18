@@ -33,7 +33,11 @@ fn app() -> App {
         link,
         Some(relay.clone()),
     )
-    .with_quiet(Duration::from_millis(20));
+    .with_quiet(Duration::from_millis(20))
+    .with_live_limits(openring_engine::live::Limits {
+        segment: Duration::from_millis(100),
+        cap: Duration::from_secs(30),
+    });
     App {
         router: openring_engine::api::router(engine, Gate::new(SECRET).unwrap()),
         relay,
@@ -108,11 +112,211 @@ async fn strangers_get_nothing_and_the_page_gets_only_the_api() {
             "{path}"
         );
     }
-    let (status, body) = call(&app, As::Shell, Method::GET, "/nope", None).await;
+    for path in ["/api/nope", "/_engine/nope"] {
+        let (status, body) = call(&app, As::Shell, Method::GET, path, None).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::NOT_FOUND, json!({ "error": "not found" })),
+            "{path}"
+        );
+    }
+}
+
+/// A raw request: status, headers and body text.
+async fn raw(app: &App, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+    let res = app.router.clone().oneshot(req).await.unwrap();
+    let (parts, body) = res.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    (
+        parts.status,
+        parts.headers,
+        String::from_utf8_lossy(&bytes).into(),
+    )
+}
+
+#[tokio::test]
+async fn any_other_page_is_the_web_client() {
+    let app = app();
+    for path in ["/", "/night/1764630000", "/trends"] {
+        let req = Request::get(path)
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+            .body(Body::empty())
+            .unwrap();
+        let (status, headers, body) = raw(&app, req).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html"));
+        assert!(body.contains("Open Ring"), "{path}");
+    }
+    let head = Request::head("/trends")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(raw(&app, head).await.0, StatusCode::OK);
+    let post = Request::post("/trends")
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(raw(&app, post).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_desktop_browser_logs_in_with_the_secret() {
+    let app = app();
+    for bad in ["/_login", "/_login?token=nope", "/_login?token="] {
+        let (status, _, _) = raw(&app, Request::get(bad).body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{bad}");
+    }
+    let req = Request::get(format!("/_login?token={SECRET}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, _) = raw(&app, req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/");
     assert_eq!(
-        (status, body),
-        (StatusCode::NOT_FOUND, json!({ "error": "not found" }))
+        headers[header::SET_COOKIE],
+        format!("{SESSION_COOKIE}={SECRET}; Path=/; HttpOnly; SameSite=Strict").as_str()
     );
+}
+
+#[tokio::test]
+async fn nights_list_and_detail() {
+    let app = app();
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/nights", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "nights": [],
+            "undated_nights": 0,
+            "available": { "stages": "pending", "hr": false, "hrv": false, "temperature": false, "spo2": false }
+        })
+    );
+    for path in ["/api/nights/1764630000", "/api/nights/yesterday"] {
+        let (status, body) = call(&app, As::Page, Method::GET, path, None).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::NOT_FOUND, json!({ "error": "no such night" })),
+            "{path}"
+        );
+    }
+}
+
+/// Read Server-Sent Events from `path` until `enough` says so (or 5 s).
+async fn events(
+    app: &App,
+    path: &str,
+    mut enough: impl FnMut(&[(String, Value)]) -> bool,
+) -> Vec<(String, Value)> {
+    let req = Request::get(path)
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut body = res.into_body();
+    let mut text = String::new();
+    let mut seen = Vec::new();
+    let read = async {
+        while !enough(&seen) {
+            let Some(frame) = body.frame().await else {
+                break;
+            };
+            if let Ok(data) = frame.unwrap().into_data() {
+                text.push_str(&String::from_utf8_lossy(&data));
+            }
+            while let Some(end) = text.find("\n\n") {
+                let block: String = text.drain(..end + 2).collect();
+                let mut name = String::new();
+                let mut data = String::new();
+                for line in block.lines() {
+                    if let Some(v) = line.strip_prefix("event: ") {
+                        name = v.into();
+                    } else if let Some(v) = line.strip_prefix("data: ") {
+                        data = v.into();
+                    }
+                }
+                if !name.is_empty() {
+                    seen.push((name, serde_json::from_str(&data).unwrap()));
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .unwrap_or_else(|_| panic!("timed out; saw {seen:?}"));
+    seen
+}
+
+#[tokio::test]
+async fn live_heart_rate_without_a_ring_says_why() {
+    let app = app();
+    let seen = events(&app, "/api/live/hr", |s| {
+        s.iter().any(|(_, v)| v["state"] == "failed")
+    })
+    .await;
+    assert_eq!(
+        seen[0],
+        ("status".into(), json!({ "state": "idle", "message": null }))
+    );
+    assert_eq!(
+        seen.last().unwrap().1,
+        json!({ "state": "failed", "message": "no ring set up yet" })
+    );
+}
+
+#[tokio::test]
+async fn live_heart_rate_streams_beats_from_the_ring() {
+    let app = app();
+    call(
+        &app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/ring",
+        Some(json!({ "address": "AA" })),
+    )
+    .await;
+    call(
+        &app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/key",
+        Some(json!({ "key": "4431967d8bacc2659743142b68391d9a" })),
+    )
+    .await;
+    let ring = gen3_ring();
+    // oura-link's captured live exchange: one 733 ms beat per burst.
+    ring.on("2f03220203", &["2f03230200"]).on(
+        "2f03260202",
+        &["2f03270200", "2f0f280201020000dd1200000000420c7f"],
+    );
+    let _shell = FakeShell::attach(&app.relay, ring.clone());
+    let seen = events(&app, "/api/live/hr", |s| s.iter().any(|(n, _)| n == "beat")).await;
+    let states: Vec<&Value> = seen
+        .iter()
+        .filter(|(n, _)| n == "status")
+        .map(|(_, v)| &v["state"])
+        .collect();
+    assert_eq!(states, ["idle", "connecting", "streaming"]);
+    let beat = &seen.last().unwrap().1;
+    assert_eq!(
+        (beat["bpm"].clone(), beat["ibi_ms"].clone()),
+        (json!(81), json!(733))
+    );
+    assert!(beat["unix_ms"].as_i64().unwrap() > 1_700_000_000_000);
+    // The page went away: the stream ends and the ring is let go.
+    let mut watch = app.relay.watch();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        watch.wait_for(|s| s.ring == openring_engine::relay::LinkState::Disconnected),
+    )
+    .await
+    .expect("the connection is closed")
+    .unwrap();
+    assert_eq!(ring.writes().last().map(String::as_str), Some("2f03260200"));
 }
 
 #[tokio::test]
@@ -126,7 +330,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 1);
+    assert_eq!(body["api_level"], 2);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 

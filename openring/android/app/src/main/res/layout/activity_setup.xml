@@ -113,6 +113,46 @@
                     android:text="@string/setup_import" />
             </LinearLayout>
 
+            <!-- Moving phones: the ring's setup back from a HomeAPI copy. -->
+            <LinearLayout
+                style="@style/OpenRing.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp">
+
+                <TextView
+                    style="@style/OpenRing.CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_restore_title" />
+
+                <TextView
+                    style="@style/OpenRing.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/setup_restore_body" />
+
+                <EditText
+                    android:id="@+id/homeapi_url"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:autofillHints="url"
+                    android:hint="@string/setup_restore_hint"
+                    android:inputType="textUri"
+                    android:textColor="@color/openring_text"
+                    android:textColorHint="@color/openring_muted" />
+
+                <Button
+                    android:id="@+id/restore"
+                    style="@style/OpenRing.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/setup_restore" />
+            </LinearLayout>
+
             <TextView
                 android:id="@+id/status"
                 style="@style/OpenRing.Body"

@@ -118,10 +118,39 @@ impl DataDir {
     }
 
     pub fn delete_key(&self) -> io::Result<()> {
-        match fs::remove_file(self.key_path()) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            r => r,
+        remove(&self.key_path())
+    }
+
+    /// A JSON file of the data directory (`name` is a plain file name), or
+    /// `None` when there is none.
+    pub fn read_json<T: serde::de::DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
+        match fs::read(self.root.join(name)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
+    }
+
+    /// Write a JSON file of the data directory, owner-only, atomically.
+    pub fn write_json<T: serde::Serialize>(&self, name: &str, value: &T) -> io::Result<()> {
+        write_atomic(
+            &self.root.join(name),
+            &serde_json::to_vec_pretty(value).map_err(io::Error::other)?,
+            0o600,
+        )
+    }
+
+    pub fn remove_json(&self, name: &str) -> io::Result<()> {
+        remove(&self.root.join(name))
+    }
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
     }
 }
 

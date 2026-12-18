@@ -45,6 +45,9 @@ data class EngineCommand(
 data class Ready(val port: Int, val api: Int, val version: String) {
     companion object {
         const val PREFIX = "OPENRING_ENGINE_READY "
+
+        /** The engine API this shell is built against (`version::API_LEVEL`): change both together. */
+        const val API_LEVEL = 2
         private val port = Regex("\"port\"\\s*:\\s*(\\d{1,5})")
         private val api = Regex("\"api\"\\s*:\\s*(\\d+)")
         private val version = Regex("\"version\"\\s*:\\s*\"([^\"\\\\]*)\"")
@@ -64,7 +67,7 @@ data class Endpoint(val port: Int, val secret: String, val version: String = "")
     val baseUrl: String get() = "http://127.0.0.1:$port"
     val relayUrl: String get() = "ws://127.0.0.1:$port/_engine/link"
 
-    /** The cookie a WebView carries (the engine's gate admits it to /api only). */
+    /** The cookie a WebView carries: the engine's gate admits it to its pages and /api, never /_engine. */
     val cookie: String get() = "$SESSION_COOKIE=$secret; Path=/; HttpOnly; SameSite=Strict"
 
     override fun toString() = "Endpoint($baseUrl)" // never log the secret

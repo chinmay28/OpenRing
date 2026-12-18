@@ -39,6 +39,18 @@ class EngineClientTest {
     }
 
     @Test
+    fun restoresFromHomeApi() {
+        server.enqueue(MockResponse().setBody("""{"key_restored":true}"""))
+        server.enqueue(MockResponse().setBody("""{"key_restored":false}"""))
+        assertTrue(client.restoreFromHomeApi("http://nas:9999").ok)
+        client.restoreFromHomeApi("http://nas:9999", "health")
+        val first = server.takeRequest()
+        assertEquals("POST /_engine/restore", "${first.method} ${first.path}")
+        assertEquals("""{"url":"http://nas:9999"}""", first.body.readUtf8())
+        assertEquals("""{"url":"http://nas:9999","category":"health"}""", server.takeRequest().body.readUtf8())
+    }
+
+    @Test
     fun stringsAreEscaped() {
         assertEquals("\"a\\\"b\\\\c\\u000a\"", EngineClient.json("a\"b\\c\n"))
     }

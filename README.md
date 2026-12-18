@@ -114,7 +114,8 @@ State-changing and destructive commands are hidden behind `--include-state` and
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+This fork is AGPL-3.0-only ([LICENSE](LICENSE)). The open_oura code it
+contains is MIT: its notice is in [NOTICE](NOTICE).
 
 ## Prior art
 

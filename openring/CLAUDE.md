@@ -7,7 +7,11 @@ the rest of the repository is upstream's. Design: `DESIGN.md`.
 ## Rules that keep upstream merges clean
 
 - **Never edit upstream's files**: `crates/`, `docs/`, `tools/`, the root
-  `Cargo.toml`/`Cargo.lock`, `README.md`, `CLAUDE.md`, `.gitignore`. A fix
+  `Cargo.toml`/`Cargo.lock`, `README.md`, `CLAUDE.md`, `.gitignore`.
+  Two deliberate exceptions, both licensing: the root `LICENSE` is the AGPL
+  (the repository as a whole), and the root `README.md`'s License section
+  points at it and at `NOTICE`, which carries upstream's MIT notice. If an
+  upstream merge conflicts there, keep ours. A fix
   upstream needs goes to upstream as a PR; if we can't wait, work around it in
   `openring/` (a wrapper, or our own SQL against oura-store's schema with a
   test that pins it, as `engine.rs`'s `latest_battery` does).
@@ -69,6 +73,12 @@ place they are composed (both binaries build exactly that).
 | `gate` | the per-launch secret: cookie (the page, `/api`) or bearer (the shell, everything) |
 | `api` | handlers only, no decisions |
 | `launcher` | flags, `OPENRING_ENGINE_SECRET`, the `OPENRING_ENGINE_READY {…}` line, exit on stdin EOF |
+| `clock` | the ring's clock: ring-time deciseconds to unix time, from upstream's `epoch_time.py`; rows in capture order |
+| `nights` | `Timeline::build(rows)`: nights (summary, stages, series), undated nights, what is available |
+| `analysis` | the timeline, cached until oura-store's tables change |
+| `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync |
+| `web` | the embedded `web/dist`, SPA fallback; unknown `/api`/`/_` paths stay JSON 404s |
+| `homeapi` | the copy to HomeAPI: config, entries, change-only `push`, `restore`; `Remote` is the HTTP seam |
 | `fake` | a scripted ring behind a scripted shell, built from oura-link's captured packets |
 
 Things to preserve:
@@ -89,8 +99,25 @@ Things to preserve:
   left open costs the ring's battery.
 - **Don't assert the stamped version string in a test.** An unstamped build
   says `v0.0.0`/`unknown`; a shallow clone makes `version.mjs` report patch 0.
+- **HomeAPI has no auth.** The key goes there only when the owner opts in
+  (`backup_key`); a URL's password is never served back (`redacted()`).
+  Pushes are change-only by digest, and the entry keys and shapes are a
+  contract with restore (`tests/homeapi.rs`).
 - Never commit Oura's models, decompiled material, captures, databases or
   keys (upstream's `.gitignore` covers its paths; keep it that way here).
+
+## The web client (`web/`)
+
+Vite + React + TypeScript (strict), vitest with jsdom. `api.ts` is the only
+place that knows the engine's shapes (mirrors `tests/api.rs`; `API_LEVEL`
+with `version::API_LEVEL`); pages take an `Api`, and tests use `FakeApi`.
+No domain logic here beyond presentation (trends are means over nights).
+
+```bash
+cd web && npm ci && npx tsc --noEmit && npm test && npm run build
+```
+
+`build-android.sh` builds it before the engines, which embed `web/dist`.
 
 ## The Android shell (`android/`)
 
@@ -103,6 +130,7 @@ Things to preserve:
 | `RelayLink` | keeps one WebSocket to the current engine's `/_engine/link`, with backoff; everything on its single-threaded executor (`post {}` for GATT callbacks) |
 | `EngineCommand`, `Ready`, `EngineProcess` | the launcher contract with `launcher.rs`; change both together |
 | `EngineClient`, `SyncRunner` | the shell's bearer calls; one sync start to end |
+| `Pages` | which URLs the WebView keeps (the engine's origin) and which open in the browser |
 | `RingGatt` (`:app`) | `RelayClient.Gatt` over `BluetoothGatt`: bond, LE connect, MTU, CCCD, write with response; every callback posted to the relay thread, stale ones dropped by generation |
 | `EngineHost` (`:app`) | one engine and one relay for the process; restarts on a timezone change |
 
@@ -120,7 +148,10 @@ Things to preserve:
 
 ## Workflows
 
-- `openring-ci.yml`: upstream's suite, the engine, the icons, and Android
+- `openring-release.yml`: on a `## <version>` section in `CHANGELOG.md`
+  (or a `v*` tag / `release/v*` branch), the APK and `openring-linux-*`.
+  Asset names are a contract with the README.
+- `openring-ci.yml`: upstream's suite, the engine, the web client, the icons, and Android
   (`build-android.sh` with `:core:test`, `:app:testDebugUnitTest`, lint).
 - `upstream-sync.yml`: weekly merge of upstream `main` into `upstream-sync`
   and a PR. Merge that PR with a merge commit, never squash or rebase.
@@ -130,6 +161,6 @@ Things to preserve:
 
 Upstream's crates are MIT. `openring/` is AGPL-3.0-only (`LICENSE`), as
 CountRoster is; shipped dependencies must be permissive (MIT/BSD/Apache/ISC).
-The root `LICENSE` is upstream's MIT notice and stays: MIT requires it to
-travel with upstream's code. Open Ring builds combine the two and ship under
-the AGPL.
+The repository as a whole is AGPL-3.0-only (root `LICENSE`, the same text
+as `openring/LICENSE`). Upstream's MIT notice is in the root `NOTICE`: MIT
+requires it to travel with upstream's code, which stays available under MIT.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the Open Ring Android app: cross-compile the Rust engine for each ABI
+# Build the Open Ring Android app: build the web client (the engine embeds
+# web/dist), cross-compile the Rust engine for each ABI
 # into app/src/main/jniLibs/<abi>/libopenring_engine.so, build the host
 # engine RealEngineTest drives, then run Gradle with the version stamped in.
 #
@@ -40,6 +41,9 @@ bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 mapfile -t v < <(node "$here/version.mjs" --all)
 export OPENRING_VERSION="${v[0]}" OPENRING_UPSTREAM_REV="${v[2]}"
 echo "build-android: $OPENRING_VERSION (open_oura ${OPENRING_UPSTREAM_REV:0:7}), NDK $(basename "$ndk")"
+
+# The web client first: a release engine embeds web/dist as it is now.
+(cd "$openring/web" && npm ci --no-audit --no-fund && npm run build)
 
 # abi:rust-target pairs.
 for pair in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do

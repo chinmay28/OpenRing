@@ -74,9 +74,10 @@ shape, make testing harder (the relay can be faked with a plain socket in
 ### Engine API (frozen like CountRoster's, pinned by tests)
 
 - `GET /api/health` → `{version, upstream_rev, api_level}`
-- `GET /api/capabilities` → the metrics this build can compute and their
-  status (`ready`, `pending_upstream`, `needs_ring_support`)
-- `GET /api/nights/:date`, `GET /api/trends?metric=&range=`
+- `GET /api/nights` → `{nights, undated_nights, available}`; `GET /api/nights/:id`
+  (what this section first called capabilities is `available`; trends are
+  computed by the web client from the nights list)
+- `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` (§10)
 - `GET /api/ring`, `POST /api/ring/sync`, `PATCH /api/ring/features`
 - `GET /api/live/hr` (server-sent events; closing the stream sends the ring OFF)
 - `POST /api/data/export`, `POST /api/data/redecode`
@@ -196,12 +197,12 @@ plus `openring-linux-arm64`.
 
 ## 8. Licensing
 
-Upstream is MIT, and so are its crates. `openring/` is under whatever
-CountRoster's `LICENSING.md` is (AGPL-3.0-only with a CLA and a permissive-deps
-check), which MIT code can be combined with. `licenses.mjs` adds a Cargo pass
-(`cargo metadata`) to the npm and Gradle passes. No proprietary model or
-decompiled material is ever committed (upstream's `.gitignore` already covers
-it).
+The repository is AGPL-3.0-only (root `LICENSE`). Upstream's code is MIT; MIT
+lets it be combined into, and distributed as part of, an AGPL work, as long as
+its notice travels with it: that is the root `NOTICE`, and upstream's code
+stays available under MIT. `openring/` follows CountRoster (AGPL with a CLA,
+permissive dependencies only). No proprietary model or decompiled material is
+ever committed (upstream's `.gitignore` already covers it).
 
 ## 9. Phases
 
@@ -220,7 +221,34 @@ it).
    with the NDK). Screens: first screen and a native Ring screen; Settings
    moves to the web client in phase 3. Not yet on a real ring. Moved on: the
    Keystore wrap and sync-on-charge.
-3. **Night, Trends and Live**, driven by capabilities, in the web client in a
-   WebView. Release. (The `upstream-sync` workflow landed in phase 2.)
+3. **Night, Trends and Live** (done): the web client (`web/`, Vite + React)
+   embedded in the engine and shown in a WebView locked to the engine's
+   origin. Nights are built from oura-store's events (`clock`, `nights`,
+   `analysis`); "capabilities" became an `available` block on the nights
+   response, saying which series and stages this build and ring give. Live
+   heart rate over SSE, one shared stream torn down when nobody watches.
+   HomeAPI: a periodic, change-only copy of nights and ring facts to the
+   owner's HomeAPI server, and restoring the ring from it on a new install.
+   The release workflow (`openring-release.yml`). Not yet on a real ring.
 4. Server mode (a Linux box syncs; the phone is a thin client), and scores as
    upstream ports them.
+
+## 10. HomeAPI
+
+If the owner configures a [HomeAPI](https://github.com/chinmay28/homeapi)
+server (Settings), the engine copies its data there: after every sync and on
+an interval (15 min to a day, default an hour).
+
+- Entries, all in one category (default `openring`): `openring-night-<id>` for
+  the last 90 days of nights, `openring-latest` (ring facts and the last
+  night) and `openring-ring` (address and name, and the key only if the owner
+  ticks "back up the key": HomeAPI has no auth, so that is opt-in).
+- Change-only: the engine keeps a digest of each entry it wrote and skips the
+  unchanged ones; a new destination writes everything again. A failed write
+  stops the push and the next one resumes.
+- A URL may carry `user:password@` (for a server behind a proxy with basic
+  auth); the password is never served back.
+- **Restore**: on a fresh install the first screen can read `openring-ring`
+  and set the ring up from it (`POST /_engine/restore`, shell only). The data
+  itself comes back from the ring on the next sync; HomeAPI holds summaries,
+  not raw events.

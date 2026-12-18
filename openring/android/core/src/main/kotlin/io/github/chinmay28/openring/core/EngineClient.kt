@@ -41,6 +41,18 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
     /** Install a key on the factory-reset ring: 200, 400 no ring, 409 busy, 502 the ring refused. */
     fun pair(): Reply = request("POST", "/_engine/pair", readTimeoutMillis = 120_000)
 
+    /**
+     * Set the ring up from what a HomeAPI holds (its address and name, its key
+     * if one was copied), and keep copying there: 200 `{"key_restored": …}`,
+     * 404 it holds no Open Ring setup, 502 it can't be reached.
+     */
+    fun restoreFromHomeApi(url: String, category: String? = null): Reply = request(
+        "POST",
+        "/_engine/restore",
+        "{\"url\":${json(url)}" + (category?.let { ",\"category\":${json(it)}" } ?: "") + "}",
+        readTimeoutMillis = 60_000,
+    )
+
     private fun request(method: String, path: String, body: String? = null, readTimeoutMillis: Int = 30_000): Reply {
         val conn = URI(endpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {

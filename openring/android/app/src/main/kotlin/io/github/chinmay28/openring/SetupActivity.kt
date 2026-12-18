@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
@@ -29,7 +30,8 @@ import java.util.regex.Pattern
  * The first screen: find the ring (Android's companion-device chooser, which
  * needs no location permission and lets the app reach the ring from the
  * background later), then give it a key — pair a factory-reset ring, or
- * import the key file `oura pair` wrote. Done once the engine has both.
+ * import the key file `oura pair` wrote; or restore both from a HomeAPI
+ * copy an earlier install made. Done once the engine has both.
  */
 class SetupActivity : ComponentActivity() {
     private val io = Screens.io()
@@ -71,6 +73,7 @@ class SetupActivity : ComponentActivity() {
         find.setOnClickListener { permissions.launch(neededPermissions()) }
         pair.setOnClickListener { pairRing() }
         importKey.setOnClickListener { keyFile.launch(arrayOf("*/*")) }
+        findViewById<Button>(R.id.restore).setOnClickListener { restore() }
         done.setOnClickListener {
             startActivity(Intent(this, MainActivity::class.java))
             finish()
@@ -152,6 +155,21 @@ class SetupActivity : ComponentActivity() {
                 if (reply == null) return@onSuccess say(getString(R.string.setup_bad_key), error = true)
                 say(getString(R.string.setup_imported))
                 done.isEnabled = true
+            }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    private fun restore() {
+        val url = findViewById<EditText>(R.id.homeapi_url).text.toString().trim()
+        if (url.isEmpty()) return
+        say(getString(R.string.setup_working))
+        background(io, {
+            val reply = EngineClient(engine()).restoreFromHomeApi(url).orThrow()
+            JSONObject(reply.body).optBoolean("key_restored")
+        }) { r ->
+            r.onSuccess { keyRestored ->
+                say(getString(if (keyRestored) R.string.setup_restored else R.string.setup_restored_no_key))
+                refresh()
             }.onFailure { say(it.message, error = true) }
         }
     }
