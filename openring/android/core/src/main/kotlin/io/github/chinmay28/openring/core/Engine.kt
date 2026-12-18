@@ -52,7 +52,7 @@ data class Ready(val port: Int, val api: Int, val version: String) {
         const val PREFIX = "OPENRING_ENGINE_READY "
 
         /** The engine API this shell is built against (`version::API_LEVEL`): change both together. */
-        const val API_LEVEL = 10
+        const val API_LEVEL = 11
         private val port = Regex("\"port\"\\s*:\\s*(\\d{1,5})")
         private val api = Regex("\"api\"\\s*:\\s*(\\d+)")
         private val version = Regex("\"version\"\\s*:\\s*\"([^\"\\\\]*)\"")

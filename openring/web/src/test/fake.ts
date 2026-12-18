@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Activity, Api, Body, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -125,7 +125,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 10;
+  apiLevel = 11;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -165,6 +165,8 @@ export class FakeApi implements Api {
     missing: null,
   };
   async vo2max() { this.calls.push('vo2max'); return this.vo2; }
+  stressData: Stress = stressFixture();
+  async stress() { this.calls.push('stress'); return this.stressData; }
   feats: Features = { read_unix: null, features: [] };
   onRing: Features = features();
   async features() { this.calls.push('features'); return this.feats; }
@@ -205,4 +207,30 @@ export class FakeApi implements Api {
     this.listener = on;
     return () => { this.liveStops += 1; this.listener = null; };
   }
+}
+
+/** A day of slots, 09:00–17:00 local, from a list of states. */
+export function stressDay(start: number, states: StressState[], over: Partial<StressDay> = {}): StressDay {
+  const total = (s: StressState) => states.filter((x) => x === s).length * 900;
+  return {
+    date: new Date(start * 1000).toISOString().slice(0, 10), start,
+    stressed_s: total('stressed'), engaged_s: total('engaged'), relaxed_s: total('relaxed'), restored_s: total('restored'),
+    measured_s: states.length * 900, summary: 'normal', sleep_recovery: 0.82,
+    slots: states.map((state, i) => ({ start: start + 9 * 3600 + i * 900, state, z: 0, hr: 72, rmssd: 38 })),
+    ...over,
+  };
+}
+
+export function stressFixture(): Stress {
+  const midnight = new Date(2025, 11, 4).getTime() / 1000;
+  const week = ['stressed', 'stressed', 'engaged', 'engaged', 'relaxed', 'restored', 'restored', 'restored'] as StressState[];
+  return {
+    days: [
+      stressDay(midnight - 86_400, ['engaged', 'relaxed', 'restored', 'restored'], { summary: null }),
+      stressDay(midnight, week, { summary: 'normal' }),
+    ],
+    resilience: { level: 'solid', index: 0.62, days: 9, sleep_recovery: 0.8, daytime_recovery: 0.44, stress_load: 0.21, provisional: false },
+    baseline: { hr: 71.5, rmssd: 39.2, slots: 120 },
+    missing: null, slots: 120, slots_needed: 24,
+  };
 }

@@ -58,6 +58,7 @@ one tap. API:
 | `GET /api/health` | version, upstream commit, API level |
 | `GET /api/ring` | device, battery, event totals, link and sync state |
 | `POST /api/ring/sync`, `GET /api/ring/sync` | start a sync (202, 409 while running); its status |
+| `GET /api/stress` | daytime stress and recovery by day, resilience over 14 days |
 | `GET /api/vo2max` | VO2 max: measured (Health Connect) or estimated from resting heart rate |
 | `GET /api/nights`, `GET /api/nights/{id}` | nights with their series, stages (the ring's, or estimated), scores and blood oxygen, and what is available |
 | `GET /api/events` | the ring's events: counts by kind and the newest 100 |

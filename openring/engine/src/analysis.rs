@@ -22,6 +22,7 @@ use crate::nights::{ring_clock, Timeline};
 use crate::profile::Profile;
 use crate::scores;
 use crate::staging::{self, StageCache};
+use crate::stress::{self, Stress};
 
 #[derive(Default)]
 pub struct Analysis {
@@ -42,6 +43,8 @@ pub struct Analyzed {
     pub activity: Arc<Activity>,
     /// The ring's newest profile.
     pub profile: Option<Profile>,
+    /// Daytime stress and recovery, and resilience.
+    pub stress: Arc<Stress>,
 }
 
 impl Analysis {
@@ -59,6 +62,11 @@ impl Analysis {
     /// The ring's newest profile. Blocking, as [`Self::timeline`].
     pub fn profile(&self, db: &Path) -> Result<Option<Profile>, String> {
         Ok(self.analyzed(db)?.profile)
+    }
+
+    /// Stress and resilience in the database at `db`. Blocking, as [`Self::timeline`].
+    pub fn stress(&self, db: &Path) -> Result<Arc<Stress>, String> {
+        Ok(self.analyzed(db)?.stress.clone())
     }
 
     /// Activity in the database at `db`. Blocking, as [`Self::timeline`].
@@ -85,7 +93,9 @@ impl Analysis {
         let mut timeline = Timeline::build_with(&rows, &cache);
         let activity = Activity::build(&rows);
         scores::apply(&mut timeline.nights, &activity, &localtime::utc_offset_s);
+        let stress = stress_of(&rows, &timeline, &activity);
         let analyzed = Arc::new(Analyzed {
+            stress: Arc::new(stress),
             timeline: Arc::new(timeline),
             events: Arc::new(EventLog::build(&rows, RECENT)),
             activity: Arc::new(activity),
@@ -149,6 +159,30 @@ impl Analysis {
         .map_err(|e| e.to_string())?;
         Ok(done)
     }
+}
+
+/// Stress from the ring's beats, outside the timeline's nights and activity's effort.
+fn stress_of(rows: &[crate::nights::EventRow], timeline: &Timeline, activity: &Activity) -> Stress {
+    let asleep: Vec<(i64, i64)> = timeline
+        .nights
+        .iter()
+        .map(|n| (n.summary.start_unix, n.summary.end_unix))
+        .collect();
+    let recovery: Vec<(i64, f64)> = timeline
+        .nights
+        .iter()
+        .filter_map(|n| Some((n.summary.end_unix, stress::sleep_recovery(n)?)))
+        .collect();
+    stress::compute(
+        &stress::readings(rows, &ring_clock(rows)),
+        &stress::Context {
+            asleep: &asleep,
+            bins: &activity.ring.bins,
+            bin_s: activity.bin_seconds,
+            recovery: &recovery,
+            utc_offset_s: &localtime::utc_offset_s,
+        },
+    )
 }
 
 /// What changes whenever the analysis could: oura-store's event and anchor

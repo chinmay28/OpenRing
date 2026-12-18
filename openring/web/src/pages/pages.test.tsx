@@ -3,7 +3,7 @@ import { act, cleanup as cleanupNative, render, screen, waitFor, within } from '
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
-import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
+import { FakeApi, T0, activity, night, stressFixture, summary, syncIdle } from '../test/fake.ts';
 import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
 import { lastDays, meanOf, recentWeights, stageMix } from './trends.tsx';
@@ -157,6 +157,49 @@ describe('Night', () => {
   it('reports an unknown night', async () => {
     show(new FakeApi(), '/night/42');
     expect(await screen.findByRole('alert')).toHaveTextContent('No such night.');
+  });
+});
+
+describe('Stress', () => {
+  it('shows the day, its states and resilience', async () => {
+    show(new FakeApi(), '/stress');
+    expect(await screen.findByText('A normal day')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Stress through the day: Stressed 30m, Restored 45m/ })).toBeInTheDocument();
+    const stressed = screen.getAllByText('Stressed').map((e) => e.closest('.tile')).find(Boolean) as HTMLElement;
+    expect(stressed).toHaveTextContent('30m25% of measured');
+    expect(screen.getByText('Solid')).toBeInTheDocument();
+    expect(screen.getByText('Sleep recovery').closest('.tile')).toHaveTextContent('80%');
+    expect(screen.getByText('Daytime recovery').closest('.tile')).toHaveTextContent('44%');
+    expect(screen.getByText('Stressed 21% of the measured time.')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Hours stressed by day' })).toBeInTheDocument();
+    expect(screen.getByText(/Oura's own stress model isn't available/)).toBeInTheDocument();
+  });
+
+  it('steps back a day', async () => {
+    show(new FakeApi(), '/stress');
+    await userEvent.click(await screen.findByLabelText('Earlier day'));
+    expect(screen.getByText('Not enough measured yet')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Earlier day')).toBeNull();
+  });
+
+  it('says what it is waiting for', async () => {
+    const api = new FakeApi();
+    api.stressData = { ...stressFixture(), days: [], resilience: null, missing: 'baseline', slots: 9 };
+    show(api, '/stress');
+    expect(await screen.findByText(/9 of 24 quarter hours measured/)).toBeInTheDocument();
+    cleanupNative();
+    api.stressData = { ...api.stressData, missing: 'no_daytime_hr', slots: 0 };
+    show(api, '/stress');
+    expect(await screen.findByText(/daytime heart rate is on \(Ring → Measurements\)/)).toBeInTheDocument();
+  });
+
+  it('marks resilience from sleep alone', async () => {
+    const api = new FakeApi();
+    const r = stressFixture().resilience!;
+    api.stressData = { ...stressFixture(), resilience: { ...r, daytime_recovery: null, stress_load: null, provisional: true } };
+    show(api, '/stress');
+    expect(await screen.findByText(/From sleep alone/)).toBeInTheDocument();
+    expect(screen.getByText('needs three measured days')).toBeInTheDocument();
   });
 });
 

@@ -5,6 +5,15 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Stress and recovery (a new Stress tab): each day's quarter hours read as
+  stressed, engaged, relaxed or restored from your daytime heart rate and
+  HRV, while awake and sitting still, against what is usual for you over
+  two weeks, with the day summed up (stressful, normal or restored) and
+  the last two weeks charted. Resilience (limited to exceptional) weighs
+  two weeks of sleep recovery against daytime recovery. Open Ring's own:
+  Oura's stress models aren't available to it. Needs the ring's daytime
+  heart rate (Ring → Measurements). API level 11.
+
 - Blood oxygen for every night, on the Night page and Trends: the
   average, the lowest, the share of readings under 90 % and breathing
   dips (falls of 3 points or more) per hour, with a 5-minute chart. Rings
