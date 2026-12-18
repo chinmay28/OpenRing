@@ -28,4 +28,6 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 7: estimated sleep stages (`stages.source` `estimated`, `available.estimating`),
 ///    stage times in night summaries, stage details (`waso_s`, `rem_latency_s`,
 ///    `longest_deep_s`).
-pub const API_LEVEL: u32 = 7;
+/// 8: sleep and readiness scores (`sleep_score`, `readiness_score` in
+///    summaries; `scores` with their contributors in a night).
+pub const API_LEVEL: u32 = 8;

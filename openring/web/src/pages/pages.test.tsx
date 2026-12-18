@@ -8,6 +8,7 @@ import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOri
 import { temp, tempDelta } from '../units.ts';
 import { lastDays, meanOf, recentWeights, stageMix } from './trends.tsx';
 import { ESTIMATING_POLL_MS, stageShares } from './night.tsx';
+import { scoreWord } from '../components/scores.tsx';
 import { parseAccess } from './phonesteps.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
@@ -26,7 +27,7 @@ describe('Night', () => {
     expect(await screen.findByRole('heading', { name: 'Last night' })).toBeInTheDocument();
     expect(await screen.findByText('Wed 3 → Thu 4 Dec')).toBeInTheDocument();
     expect(api.calls).toContain(`night ${T0 + 2 * 86_400}`);
-    expect(screen.getByText('7h 30m')).toBeInTheDocument();
+    expect(document.querySelector('.big')).toHaveTextContent('7h 30m');
     expect(screen.getByRole('img', { name: 'Sleep stages' })).toBeInTheDocument();
     // 48 against a usual 50: lower resting heart rate reads as good.
     const tile = screen.getByText('Lowest heart rate').closest('.tile') as HTMLElement;
@@ -55,6 +56,35 @@ describe('Night', () => {
     expect(screen.getByText('Woke up').closest('.tile')).toHaveTextContent('0times');
   });
 
+  it('shows the scores and what made them', async () => {
+    show(new FakeApi());
+    expect(await screen.findByText('Readiness')).toBeInTheDocument();
+    expect(screen.getByText('84')).toBeInTheDocument();
+    expect(screen.getByText('Good · provisional')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Sleep'));
+    const sleep = screen.getByRole('list', { name: 'Sleep contributors' });
+    expect(within(sleep).getAllByRole('listitem')).toHaveLength(7);
+    expect(within(sleep).getByText('7h 30m')).toBeInTheDocument();
+    const readiness = screen.getByRole('list', { name: 'Readiness contributors', hidden: true });
+    expect(within(readiness).getAllByText('not yet', { exact: true })).toHaveLength(2);
+    expect(within(readiness).getByText('−2 bpm vs usual')).toBeInTheDocument();
+    expect(screen.getByText(/Open Ring's own scores/)).toBeInTheDocument();
+  });
+
+  it('shows no scores for a night without them', async () => {
+    const api = new FakeApi();
+    const last = api.list.nights[2]!;
+    api.details.set(last.id, night(last, { stages: null, scores: { sleep: null, readiness: null } }));
+    show(api);
+    expect(await screen.findByText(/No sleep stages/)).toBeInTheDocument();
+    expect(screen.queryByText('Readiness')).toBeNull();
+    expect(screen.queryByText(/Open Ring's own scores/)).toBeNull();
+  });
+
+  it('reads a score as a word', () => {
+    expect([90, 75, 62, 40].map(scoreWord)).toEqual(['Optimal', 'Good', 'Fair', 'Pay attention']);
+  });
+
   it('says when stages are estimated', async () => {
     const api = new FakeApi();
     const last = api.list.nights[2]!;
@@ -69,7 +99,7 @@ describe('Night', () => {
     api.details.set(last.id, night(last, { stages: null }));
     show(api);
     expect(await screen.findByText(/No sleep stages for this night/)).toBeInTheDocument();
-    expect(screen.queryByText('Fell asleep in')).toBeNull();
+    expect(screen.queryByText('Longest deep sleep')).toBeNull();
   });
 
   it('shows the stages once they are estimated', async () => {
@@ -138,10 +168,11 @@ describe('Trends', () => {
     expect(screen.getByRole('img', { name: 'HRV' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Deep sleep' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Average time in each stage' })).toBeInTheDocument();
-    // Six metrics and the stage mix.
-    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(7);
+    expect(screen.getByRole('img', { name: 'Readiness score' })).toBeInTheDocument();
+    // Eight metrics and the stage mix.
+    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(9);
     await userEvent.click(screen.getByRole('tab', { name: '7 d' }));
-    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(7);
+    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(9);
     expect(screen.getByRole('tab', { name: '7 d' })).toHaveAttribute('aria-selected', 'true');
   });
 });

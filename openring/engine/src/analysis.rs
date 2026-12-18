@@ -17,7 +17,9 @@ use oura_store::Store;
 
 use crate::activity::Activity;
 use crate::events::{EventLog, RECENT};
+use crate::localtime;
 use crate::nights::{ring_clock, Timeline};
+use crate::scores;
 use crate::staging::{self, StageCache};
 
 #[derive(Default)]
@@ -72,10 +74,13 @@ impl Analysis {
             .and_then(|s| s.decoded_events())
             .map_err(|e| e.to_string())?;
         let cache = self.stage_cache(db);
+        let mut timeline = Timeline::build_with(&rows, &cache);
+        let activity = Activity::build(&rows);
+        scores::apply(&mut timeline.nights, &activity, &localtime::utc_offset_s);
         let analyzed = Arc::new(Analyzed {
-            timeline: Arc::new(Timeline::build_with(&rows, &cache)),
+            timeline: Arc::new(timeline),
             events: Arc::new(EventLog::build(&rows, RECENT)),
-            activity: Arc::new(Activity::build(&rows)),
+            activity: Arc::new(activity),
         });
         // Only a database we could fingerprint is cached; anything else (an
         // older schema) is rebuilt every time rather than served stale.

@@ -5,6 +5,13 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Sleep and readiness scores, 0–100, on the Night page (open one to see its
+  parts) and on Trends. The parts and their weights are the ones recovered
+  from Oura's scores; how each part is scored is Open Ring's own, so the
+  numbers are comparable night to night but are not Oura's. Readiness is
+  marked provisional until two weeks of nights form the baselines, and
+  leaves out what it has no data for. API level 8.
+
 - Sleep stages for every night: where the ring sent no hypnogram of its
   own, deep, light, REM and awake are estimated from the night's heart
   beats, motion and temperature by upstream's sleep stager (staged once in

@@ -1116,6 +1116,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "http-body-util",
+ "libc",
  "oura-analysis",
  "oura-link",
  "oura-protocol",
