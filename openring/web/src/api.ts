@@ -103,7 +103,10 @@ export interface ActivityBucket {
 }
 export type LooksLike = 'running' | 'walking' | 'vigorous' | 'strength' | 'other';
 export interface Workout {
-  start: number; end: number; source: 'ring' | 'movement'; looks_like: LooksLike;
+  /** `health`: a workout Health Connect holds that the ring didn't catch (the numbers are still the ring's). */
+  start: number; end: number; source: 'ring' | 'movement' | 'health'; looks_like: LooksLike;
+  /** Health Connect's label for it (`strength_training`…), when it holds one: not a guess. */
+  kind: string | null; title: string | null;
   mean_met: number | null; peak_met: number | null; hr_average: number | null; hr_peak: number | null;
   active_kcal: number | null;
 }
@@ -114,6 +117,8 @@ export interface Workout {
  */
 export interface StepHour {
   start: number; motion: number | null; met: number | null; phone: number | null; steps: number;
+  /** Metres: Health Connect's measurement when it has the hour, else the steps × 0.762. */
+  distance_m: number; distance_measured: boolean;
 }
 export type StepSource = 'motion' | 'met' | 'phone';
 export interface Steps {
@@ -130,8 +135,21 @@ export interface Activity {
   /** Newest first. */
   sessions: Workout[];
   weight_kg: number | null;
+  /** Where the weight came from: the ring's profile or Health Connect (measured). */
+  weight_source: 'ring' | 'health' | null;
   steps: Steps;
+  /** Active calories Health Connect holds (a watch's, the phone's), by the hour. */
+  phone_kcal: { start: number; kcal: number }[];
   undated: number;
+}
+
+/** `GET /api/body`: weights over time. */
+export interface Weight { time: number; kg: number }
+export interface Body {
+  /** Measured (Health Connect), oldest first. */
+  weights: Weight[];
+  /** The ring profile's, and when it was set (0: unknown). */
+  ring_weight: Weight | null;
 }
 
 /** `GET`/`PATCH /api/ring/features`: the ring's measurements, as last read. */
@@ -207,7 +225,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 5;
+export const API_LEVEL = 6;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -225,6 +243,7 @@ export interface Api {
   events(): Promise<EventLog>;
   exportData(): Promise<Export>;
   activity(): Promise<Activity>;
+  body(): Promise<Body>;
   features(): Promise<Features>;
   readFeatures(): Promise<Features>;
   setFeatures(changes: { id: number; on: boolean }[]): Promise<Features>;
@@ -271,6 +290,7 @@ export function httpApi(
     events: () => call('GET', '/api/events'),
     exportData: () => call('POST', '/api/data/export'),
     activity: () => call('GET', '/api/activity'),
+    body: () => call('GET', '/api/body'),
     features: () => call('GET', '/api/ring/features'),
     readFeatures: () => call('POST', '/api/ring/features/read'),
     setFeatures: (changes) => call('PATCH', '/api/ring/features', { changes }),

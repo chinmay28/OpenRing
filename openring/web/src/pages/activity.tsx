@@ -58,6 +58,10 @@ export interface DaySteps {
   motion: number | null;
   met: number | null;
   phone: number | null;
+  /** Metres: measured where Health Connect had the hour, else from the steps. */
+  distance_m: number;
+  /** Whether any of the day's distance was measured. */
+  measured: boolean;
 }
 
 /** The engine's hours of steps added up into calendar days (this device's zone). */
@@ -66,14 +70,38 @@ export function stepsByDay(hours: StepHour[]): Map<string, DaySteps> {
   const add = (a: number | null, b: number | null) => (b == null ? a : (a ?? 0) + b);
   for (const h of hours) {
     const key = dayKey(h.start);
-    const d = out.get(key) ?? { steps: 0, motion: null, met: null, phone: null };
+    const d = out.get(key) ?? { steps: 0, motion: null, met: null, phone: null, distance_m: 0, measured: false };
     d.steps += h.steps;
+    d.distance_m += h.distance_m;
+    d.measured ||= h.distance_measured;
     d.motion = add(d.motion, h.motion);
     d.met = add(d.met, h.met);
     d.phone = add(d.phone, h.phone);
     out.set(key, d);
   }
   return out;
+}
+
+/** Health Connect's active calories added up into calendar days. */
+export function kcalByDay(hours: { start: number; kcal: number }[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const h of hours) out.set(dayKey(h.start), (out.get(dayKey(h.start)) ?? 0) + h.kcal);
+  return out;
+}
+
+/** Health Connect's exercise types, as people say them; others from their slug. */
+const KINDS: Record<string, string> = {
+  running: 'Run', running_treadmill: 'Treadmill run', walking: 'Walk', hiking: 'Hike',
+  biking: 'Ride', biking_stationary: 'Indoor ride', strength_training: 'Strength training',
+  weightlifting: 'Weightlifting', calisthenics: 'Calisthenics', yoga: 'Yoga', pilates: 'Pilates',
+  swimming_pool: 'Pool swim', swimming_open_water: 'Open-water swim',
+  high_intensity_interval_training: 'HIIT', elliptical: 'Elliptical', rowing_machine: 'Rowing machine',
+  stair_climbing: 'Stairs', stair_climbing_machine: 'Stair machine', other_workout: 'Workout',
+};
+
+/** `ice_hockey` → `Ice hockey`. */
+export function kindName(kind: string): string {
+  return KINDS[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replaceAll('_', ' ');
 }
 
 const SOURCES: Record<StepSource, string> = {
@@ -114,9 +142,16 @@ const LOOKS: Record<LooksLike, string> = {
   other: 'Workout',
 };
 
-/** What a workout is called: an estimate, so the page says "looks like". */
+/** What a workout is called: Health Connect's label when it has one, else the estimate. */
 export function workoutName(w: Workout): string {
-  return LOOKS[w.looks_like];
+  return w.kind ? kindName(w.kind) : LOOKS[w.looks_like];
+}
+
+/** Where a workout came from, and who named it. */
+export function workoutOrigin(w: Workout): string {
+  if (w.source === 'health') return 'from Health Connect, with the ring’s numbers';
+  const found = w.source === 'ring' ? 'detected by the ring' : 'found from movement';
+  return w.kind ? `${found}, named by Health Connect` : found;
 }
 
 function WorkoutCard(props: { w: Workout }) {
@@ -124,14 +159,14 @@ function WorkoutCard(props: { w: Workout }) {
   return (
     <div className="workout">
       <div className="row">
-        <span><b>{workoutName(w)}</b> · {duration(w.end - w.start)}</span>
+        <span><b>{workoutName(w)}</b>{w.title && w.title !== workoutName(w) ? ` “${w.title}”` : ''} · {duration(w.end - w.start)}</span>
         <span>{clock(w.start)}–{clock(w.end)}</span>
       </div>
       <div className="note">
         {w.hr_average != null && <>avg {num(w.hr_average)} bpm · peak {num(w.hr_peak)} · </>}
         {w.mean_met != null && <>{num(w.mean_met, 1)} MET · </>}
         {w.active_kcal != null && <>{num(w.active_kcal)} kcal · </>}
-        {w.source === 'ring' ? 'detected by the ring' : 'found from movement'}
+        {workoutOrigin(w)}
       </div>
     </div>
   );
@@ -175,7 +210,9 @@ export function ActivityPage() {
   const d = days[index]!;
   const workouts = a.sessions.filter((w) => dayKey(w.start) === d.key);
   const week = days.slice(Math.max(0, index - 6), index + 1);
-  const steps = stepsByDay(a.steps.hours).get(d.key);
+  const stepDays = stepsByDay(a.steps.hours);
+  const steps = stepDays.get(d.key);
+  const phoneKcal = kcalByDay(a.phone_kcal).get(d.key);
   return (
     <Page title="Activity">
       <div className="card">
@@ -193,7 +230,13 @@ export function ActivityPage() {
           <em>{duration(d.vigorous_s)} vigorous</em></div>
         <div className="tile"><span>Light activity</span><b>{duration(d.light_s)}</b></div>
         <div className="tile"><span>Active calories</span><b>{num(d.kcal)}<small>kcal</small></b>
-          {a.weight_kg == null && <em>needs your weight on the ring</em>}</div>
+          {a.weight_kg == null
+            ? <em>needs your weight (ring or Health Connect)</em>
+            : phoneKcal != null
+              ? <em>phone/watch: {num(phoneKcal)} kcal</em>
+              : <em>by the ring, at {num(a.weight_kg, 1)} kg{a.weight_source === 'health' ? ' (Health Connect)' : ''}</em>}</div>
+        <div className="tile"><span>Distance</span><b>{steps ? `${num(steps.distance_m / 1000, 1)}` : '—'}<small>km</small></b>
+          <em>{steps?.measured ? 'measured by the phone' : 'from steps'}</em></div>
         <div className="tile"><span>Steps</span><b>{steps ? `≈ ${count(steps.steps)}` : '—'}</b><em>an estimate</em></div>
       </div>
       <StepsCard s={steps} stored={a.steps.stored_events} />
@@ -203,11 +246,20 @@ export function ActivityPage() {
           ? <p className="sub">None this day.</p>
           : workouts.map((w) => <WorkoutCard key={`${w.start}-${w.source}`} w={w} />)}
         <p className="note">
-          The kind of workout is a guess from how hard you moved and your heart rate. Oura names workouts
-          with a model in its cloud, which Open Ring doesn't have. Turn on exercise heart rate (Ring) and
-          the ring detects workouts itself.
+          A workout Health Connect holds (from a watch or a workout app) names the ring's at the same
+          time, and one the ring missed is added with the ring's heart rate and effort. Otherwise the
+          kind is a guess from how hard you moved and your heart rate: Oura names workouts with a model
+          in its cloud, which Open Ring doesn't have. Turn on exercise heart rate (Ring) and the ring
+          detects workouts itself.
         </p>
       </div>
+      {stepDays.size > 0 && (
+        <div className="card">
+          <h2><span>Steps, last {week.length} day{week.length === 1 ? '' : 's'}</span></h2>
+          <Bars values={week.map((w) => stepDays.get(w.key)?.steps ?? null)} color="var(--light)"
+            label="Steps by day" fromZero />
+        </div>
+      )}
       <div className="card">
         <h2><span>Active time, last {week.length} day{week.length === 1 ? '' : 's'}</span></h2>
         <Bars values={week.map((w) => (w.moderate_s + w.vigorous_s) / 60)} color="var(--primary)"

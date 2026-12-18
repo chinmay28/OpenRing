@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
 import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
-import { byDay, dayKey, stepsByDay, workoutName } from './activity.tsx';
+import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
-import { lastDays, meanOf } from './trends.tsx';
+import { lastDays, meanOf, recentWeights } from './trends.tsx';
+import { parseAccess } from './phonesteps.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
 import { fields, when } from './events.tsx';
@@ -401,10 +402,10 @@ describe('Activity', () => {
 
   it('adds up hours of steps into days, each source apart', () => {
     const [a, b] = activity().steps.hours;
-    const late = { start: a!.start + 86_400, motion: null, met: 10, phone: null, steps: 10 };
+    const late = { start: a!.start + 86_400, motion: null, met: 10, phone: null, steps: 10, distance_m: 8, distance_measured: false };
     const days = stepsByDay([a!, b!, late]);
-    expect(days.get('2025-12-02')).toEqual({ steps: 3050, motion: 2700, met: 3000, phone: 3300 });
-    expect(days.get('2025-12-03')).toEqual({ steps: 10, motion: null, met: 10, phone: null });
+    expect(days.get('2025-12-02')).toEqual({ steps: 3050, motion: 2700, met: 3000, phone: 3300, distance_m: 2514, measured: true });
+    expect(days.get('2025-12-03')).toEqual({ steps: 10, motion: null, met: 10, phone: null, distance_m: 8, measured: false });
   });
 
   it('steps between days', async () => {
@@ -504,7 +505,7 @@ describe('Phone steps', () => {
   it('is absent in a browser and in an older app', async () => {
     show(new FakeApi(), '/settings');
     await screen.findByRole('button', { name: 'Export the database' });
-    expect(screen.queryByRole('switch', { name: 'Phone steps' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Health Connect' })).toBeNull();
   });
 
   it('turns on through the shell and follows what it says', async () => {
@@ -516,14 +517,14 @@ describe('Phone steps', () => {
       setPhoneSteps: (on: boolean) => asked.push(on),
     }, async () => {
       show(new FakeApi(), '/settings');
-      const toggle = await screen.findByRole('switch', { name: 'Phone steps' });
+      const toggle = await screen.findByRole('switch', { name: 'Health Connect' });
       expect(toggle).not.toBeChecked();
       await userEvent.click(toggle);
       expect(asked).toEqual([true]);
       // Health Connect granted: the shell says so.
       state = 'on';
       act(() => { window.dispatchEvent(new Event('openring-native')); });
-      expect(await screen.findByRole('switch', { name: 'Phone steps' })).toBeChecked();
+      expect(await screen.findByRole('switch', { name: 'Health Connect' })).toBeChecked();
     });
   });
 
@@ -538,7 +539,97 @@ describe('Phone steps', () => {
     await withShell({ appMode: () => 'server', switchMode: () => {}, phoneSteps: () => 'off', setPhoneSteps: () => {} }, async () => {
       show(new FakeApi(), '/settings');
       await screen.findByRole('button', { name: 'Use this phone' });
-      expect(screen.queryByRole('switch', { name: 'Phone steps' })).toBeNull();
+      expect(screen.queryByRole('switch', { name: 'Health Connect' })).toBeNull();
     });
+  });
+});
+
+describe('Health Connect joined with the ring', () => {
+  const withShell = async (shell: Record<string, unknown>, body: () => Promise<void>) => {
+    (globalThis as Record<string, unknown>).OpenRingNative = { openSetup() {}, flashBadge() {}, ...shell };
+    try {
+      await body();
+    } finally {
+      delete (globalThis as Record<string, unknown>).OpenRingNative;
+    }
+  };
+
+  it('names workouts by Health Connect when it holds them', () => {
+    const [run] = activity().sessions;
+    const named = { ...run!, kind: 'strength_training', title: 'Legs' };
+    expect(workoutName(named)).toBe('Strength training');
+    expect(workoutOrigin(named)).toBe('found from movement, named by Health Connect');
+    expect(workoutOrigin({ ...named, source: 'health' })).toBe('from Health Connect, with the ring’s numbers');
+    expect(workoutOrigin(run!)).toBe('found from movement');
+    expect(kindName('ice_hockey')).toBe('Ice hockey');
+    expect(kindName('high_intensity_interval_training')).toBe('HIIT');
+  });
+
+  it('shows the day’s distance, the phone’s calories and a workout the ring missed', async () => {
+    const api = new FakeApi();
+    const a = activity();
+    const day = a.sessions[1]!.start;
+    api.act = {
+      ...a,
+      sessions: [
+        { start: day + 10_000, end: day + 12_000, source: 'health', looks_like: 'strength', mean_met: null,
+          peak_met: null, hr_average: 118, hr_peak: 140, active_kcal: null, kind: 'weightlifting', title: 'Push day' },
+        ...a.sessions,
+      ],
+    };
+    show(api, '/activity');
+    expect(await screen.findByText('Weightlifting')).toBeInTheDocument();
+    expect(screen.getByText(/“Push day”/)).toBeInTheDocument();
+    expect(screen.getByText(/from Health Connect, with the ring’s numbers/)).toBeInTheDocument();
+    expect(screen.getByText('2.5', { selector: 'b' })).toBeInTheDocument();
+    expect(screen.getByText('measured by the phone')).toBeInTheDocument();
+    expect(screen.getByText('phone/watch: 176 kcal')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Steps by day' })).toBeInTheDocument();
+  });
+
+  it('adds the phone’s calories up by day', () => {
+    expect(kcalByDay(activity().phone_kcal).get('2025-12-02')).toBe(175.5);
+  });
+
+  it('charts weight over the range, beside the ring profile’s', async () => {
+    const day = 86_400;
+    const weights = [0, 10, 40, 45].map((d, i) => ({ time: T0 + d * day, kg: 80 - i }));
+    expect(recentWeights(weights, 7).map((w) => w.kg)).toEqual([78, 77]);
+    expect(recentWeights(weights, Infinity)).toHaveLength(4);
+    const api = new FakeApi();
+    api.bodyData = { weights, ring_weight: { time: 0, kg: 82 } };
+    show(api, '/trends');
+    expect(await screen.findByText('77.0 kg')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Weight' })).toBeInTheDocument();
+    expect(screen.getByText(/The ring's profile says 82.0 kg; calories use the newer/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Steps' })).toBeInTheDocument();
+  });
+
+  it('lists what Health Connect allows and asks for the rest', async () => {
+    let access = '{"steps":true}';
+    let asked = 0;
+    await withShell({
+      appMode: () => 'phone',
+      phoneSteps: () => 'on',
+      setPhoneSteps: () => {},
+      healthAccess: () => access,
+      askHealth: () => { asked += 1; },
+    }, async () => {
+      show(new FakeApi(), '/settings');
+      expect(await screen.findByText('Workouts')).toBeInTheDocument();
+      expect(screen.getAllByText('Not allowed')).toHaveLength(4);
+      await userEvent.click(screen.getByRole('button', { name: 'Allow the rest' }));
+      expect(asked).toBe(1);
+      access = '{"steps":true,"workouts":true,"weight":true,"distance":true,"calories":true}';
+      act(() => { window.dispatchEvent(new Event('openring-native')); });
+      expect(await screen.findAllByText('Allowed')).toHaveLength(5);
+      expect(screen.queryByRole('button', { name: 'Allow the rest' })).toBeNull();
+    });
+  });
+
+  it('reads the shell’s access defensively', () => {
+    expect(parseAccess(undefined)).toEqual({});
+    expect(parseAccess('nope')).toEqual({});
+    expect(parseAccess('{"weight":true}')).toEqual({ weight: true });
   });
 });

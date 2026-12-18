@@ -256,7 +256,11 @@ ever committed (upstream's `.gitignore` already covers it).
    hour averages the estimates it has: the ring's motion records (gait
    cadences after sbilling/cracked-oura), its MET levels (rates after
    Th0rgal/open_health) and, when shared, the phone's count from Health
-   Connect (`HealthSteps`, `PUT /_engine/phone-steps`).
+   Connect (`HealthSteps`, `PUT /_engine/phone-steps`). Health Connect's
+   other data joins the ring's (`health`, `PUT /_engine/health`): its
+   workouts name the ring's or are added with the ring's numbers, a
+   measured weight counts calories and has a trend, measured distance beats
+   steps × 0.762, and a watch's calories sit beside the ring's.
 6. Scores, as upstream ports them: upstream computes them only in its Python
    tools, against a personal calibration, so the Night page says so for now.
 

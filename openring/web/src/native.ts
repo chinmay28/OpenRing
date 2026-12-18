@@ -28,6 +28,14 @@ export interface Native {
    * fires `openring-native` on `window` once it has changed.
    */
   setPhoneSteps?(on: boolean): void;
+  /**
+   * What Health Connect allows, as JSON: `{"steps":true,"workouts":false,…}`
+   * (keys: steps, workouts, weight, distance, calories). Absent in a shell
+   * that reads only steps.
+   */
+  healthAccess?(): string;
+  /** Ask Health Connect for whatever isn't allowed yet; fires `openring-native` after. */
+  askHealth?(): void;
 }
 
 /** The event the shell fires on `window` when something it holds changed. */

@@ -55,7 +55,8 @@ class MainActivity : ComponentActivity() {
 
     /** Health Connect's permission screen, for sharing the phone's steps. */
     private val askSteps = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
-        if (granted.containsAll(HealthSteps.PERMISSIONS)) {
+        // Any kind allowed is enough to share it; the rest can be allowed later.
+        if (granted.any { it in HealthSteps.PERMISSIONS }) {
             HealthSteps.setEnabled(this, true)
             pushSteps()
         }
@@ -305,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 background(io, { HealthSteps.stop(activity, EngineClient(engine())) }) { nativeChanged() }
                 return@onPage
             }
-            background(io, { HealthSteps.granted(activity) }) { r ->
+            background(io, { HealthSteps.allowed(activity).isNotEmpty() }) { r ->
                 if (r.getOrDefault(false)) {
                     HealthSteps.setEnabled(activity, true)
                     pushSteps()
@@ -314,6 +315,16 @@ class MainActivity : ComponentActivity() {
                     askSteps.launch(HealthSteps.PERMISSIONS)
                 }
             }
+        }
+
+        /** Which kinds Health Connect allows, as JSON (`{"steps":true,…}`). */
+        @JavascriptInterface
+        fun healthAccess(): String = HealthSteps.accessJson(this@MainActivity)
+
+        /** Ask Health Connect for every kind not allowed yet. */
+        @JavascriptInterface
+        fun askHealth() = onPage {
+            if (server == null && HealthSteps.available(this@MainActivity)) askSteps.launch(HealthSteps.PERMISSIONS)
         }
 
         /** Hand an export of the database to the share sheet. Only an export. */

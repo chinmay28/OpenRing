@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 5);
+    assert_eq!(body["api_level"], 6);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -676,6 +676,7 @@ async fn activity_says_what_it_has_and_steps_are_estimates() {
         body,
         json!({
             "bin_seconds": 0, "buckets": [], "sessions": [], "weight_kg": null,
+            "weight_source": null, "phone_kcal": [],
             "steps": { "estimated": true, "sources": [], "hours": [], "stored_events": 0 },
             "undated": 0
         })
@@ -707,7 +708,8 @@ async fn the_phones_steps_are_the_shells_to_send_and_join_activity() {
     assert_eq!(
         steps["hours"][0],
         json!({ "start": 1_764_630_000,
-                "motion": null, "met": null, "phone": 1200, "steps": 1200 })
+                "motion": null, "met": null, "phone": 1200, "steps": 1200,
+                "distance_m": 914.0, "distance_measured": false })
     );
     assert_eq!(steps["hours"].as_array().unwrap().len(), 2);
 
@@ -721,6 +723,57 @@ async fn the_phones_steps_are_the_shells_to_send_and_join_activity() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
     assert_eq!(body["steps"]["hours"], json!([]), "forgotten");
+}
+
+#[tokio::test]
+async fn health_connect_joins_activity_and_body() {
+    let app = app();
+    let h = 1_764_630_000;
+    let update = json!({
+        "from": h - 86_400, "to": h + 86_400,
+        "workouts": [{ "start": h, "end": h + 1800, "kind": "strength_training", "title": "Legs" }],
+        "weights": [{ "time": h - 3600, "kg": 72.5 }],
+        "distance": [{ "start": h, "value": 2500.0 }],
+        "active_kcal": [{ "start": h, "value": 180.0 }]
+    });
+    let path = "/_engine/health";
+    let (status, _) = call(&app, As::Page, Method::PUT, path, Some(update.clone())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the page can't write it");
+    let (status, body) = call(&app, As::Shell, Method::PUT, path, Some(update)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let (_, a) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    assert_eq!(a["weight_kg"], json!(72.5));
+    assert_eq!(a["weight_source"], json!("health"));
+    assert_eq!(a["phone_kcal"], json!([{ "start": h, "kcal": 180.0 }]));
+    let w = &a["sessions"][0];
+    assert_eq!(
+        (&w["source"], &w["kind"], &w["title"], &w["looks_like"]),
+        (
+            &json!("health"),
+            &json!("strength_training"),
+            &json!("Legs"),
+            &json!("other")
+        )
+    );
+    assert_eq!(a["steps"]["hours"][0]["distance_m"], json!(2500.0));
+    assert_eq!(a["steps"]["hours"][0]["distance_measured"], json!(true));
+
+    let (status, b) = call(&app, As::Page, Method::GET, "/api/body", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        b,
+        json!({ "weights": [{ "time": h - 3600, "kg": 72.5 }], "ring_weight": null })
+    );
+
+    let bad = json!({ "from": h, "to": h + 1, "weights": [{ "time": h, "kg": 2.0 }] });
+    let (status, _) = call(&app, As::Shell, Method::PUT, path, Some(bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(&app, As::Shell, Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, a) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
+    assert_eq!(a["sessions"], json!([]), "forgotten");
 }
 
 #[tokio::test]

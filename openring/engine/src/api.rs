@@ -33,6 +33,8 @@
 //! | `GET`/`PUT /_engine/ring` | which ring to connect to |
 //! | `PUT`/`DELETE /_engine/key` | the ring's auth key; never read back |
 //! | `POST /_engine/pair` | install a key on a factory-reset ring: 200, 400 without a ring, 409 while busy, 502 if the ring refuses |
+//! | `GET /api/body` | weights: Health Connect's measurements, and the ring profile's |
+//! | `PUT`/`DELETE /_engine/health` | Health Connect's workouts, weights, distance and active calories for a span (`{"from","to",…}`; a kind left out is kept): 204, 400 if one is wrong |
 //! | `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (Health Connect), `{"hours":[{"start","steps"}]}`: 204, 400 for an hour that isn't one; DELETE forgets it |
 //! | `GET /_engine/link` | WebSocket: the BLE relay (relay engines only) |
 
@@ -78,6 +80,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/nights/{id}", get(night))
         .route("/api/events", get(events))
         .route("/api/activity", get(activity))
+        .route("/api/body", get(body))
         .route("/api/ring/features", get(features).patch(set_features))
         .route("/api/ring/features/read", post(read_features))
         .route("/api/ring/factory-reset", post(factory_reset))
@@ -96,6 +99,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/_engine/ring", get(get_ring).put(put_ring))
         .route("/_engine/key", put(put_key).delete(delete_key))
         .route("/_engine/pair", post(pair))
+        .route("/_engine/health", put(put_health).delete(delete_health))
         .route(
             "/_engine/phone-steps",
             put(put_phone_steps).delete(delete_phone_steps),
@@ -194,6 +198,13 @@ async fn events(State(s): State<AppState>) -> Response {
 async fn activity(State(s): State<AppState>) -> Response {
     match s.engine.activity().await {
         Ok(a) => Json(a).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn body(State(s): State<AppState>) -> Response {
+    match s.engine.body().await {
+        Ok(b) => Json(b).into_response(),
         Err(e) => internal(e),
     }
 }
@@ -531,6 +542,29 @@ async fn put_phone_steps(State(s): State<AppState>, body: Bytes) -> Response {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(PhoneStepsError::Invalid(e)) => error(StatusCode::BAD_REQUEST, e),
         Err(PhoneStepsError::Io(e)) => internal(e),
+    }
+}
+
+/// Bearer only: what Health Connect holds beyond steps (workouts, weights,
+/// distance, active calories), for a span.
+async fn put_health(State(s): State<AppState>, body: Bytes) -> Response {
+    let Some(update) = parse_body::<crate::health::HealthUpdate>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "expected {\"from\",\"to\",\"workouts\"?,\"weights\"?,\"distance\"?,\"active_kcal\"?}",
+        );
+    };
+    match s.engine.merge_health(&update) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(PhoneStepsError::Invalid(e)) => error(StatusCode::BAD_REQUEST, e),
+        Err(PhoneStepsError::Io(e)) => internal(e),
+    }
+}
+
+async fn delete_health(State(s): State<AppState>) -> Response {
+    match s.engine.clear_health() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => internal(e),
     }
 }
 
