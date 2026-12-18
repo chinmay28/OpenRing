@@ -308,6 +308,7 @@ describe('Settings', () => {
     expect(screen.getByText('v0.0.0')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('older than this page expects');
     expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/chinmay28/OpenRing');
+    expect(screen.getByRole('link', { name: 'Third-party notices' })).toHaveAttribute('href', '/third-party-notices.txt');
   });
 });
 

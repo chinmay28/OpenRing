@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 3);
+    assert_eq!(body["api_level"], 4);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 

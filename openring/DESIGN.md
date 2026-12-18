@@ -42,7 +42,8 @@ Screens: [`design/screens.html`](design/screens.html), PNGs in
 
 Same desktop binary, `openring serve`: it uses `BtleplugTransport` and the same
 web client, so a Linux box by the bed can sync the ring and serve the dashboard.
-That is phase 3, and it is the "Connect to a server" mode from CountRoster.
+That is server mode (phase 4), CountRoster's "Connect to a server": the
+app's first screen takes the server's address and token and shows its pages.
 
 ### Launcher contract (as in CountRoster's `cmd/engine`)
 
@@ -181,11 +182,18 @@ plus `openring-linux-arm64`.
   encrypted link), raises the MTU, enables notifications on the CCCD and
   writes with response. Then pair (new key, `POST /_engine/pair`), or import a
   key file.
-- **Key at rest.** Stored in the engine's data dir (0600, app-private). Wrapping
-  it with an Android Keystore key, and export behind device credentials, are
-  still to do.
+- **Key at rest.** Sealed (`ring.key.sealed`, AES-256-GCM, 0600) with a seal
+  the shell keeps wrapped by an Android Keystore key and passes the engine in
+  `OPENRING_ENGINE_SEAL`. An install from before is sealed in place by the
+  upgrade; a seal that is lost (the Keystore cleared) reads as "no key", and
+  the first screen asks for it again. Without a usable Keystore the key stays
+  a private file, as before.
+- **Export.** `POST /api/data/export` writes a consistent copy of the
+  database (`openring-YYYY-MM-DD.sqlite`, one kept) and the shell hands it to
+  the share sheet through a FileProvider limited to that folder; a browser
+  downloads it.
 - **Background sync.** A `SyncWorker` runs every 3 hours while the battery
-  isn't low (on charger connect is still to do). It starts a short foreground
+  isn't low, and hourly while charging (`SyncSchedule`). It starts a short foreground
   service (type `connectedDevice`) while draining. The drain resumes at the store cursor, so a sync that gets killed
   loses nothing.
 - **Time.** The engine takes `--tz` and embeds tzdata. The shell restarts it on
@@ -201,7 +209,9 @@ The repository is AGPL-3.0-only (root `LICENSE`). Upstream's code is MIT; MIT
 lets it be combined into, and distributed as part of, an AGPL work, as long as
 its notice travels with it: that is the root `NOTICE`, and upstream's code
 stays available under MIT. `openring/` follows CountRoster (AGPL with a CLA,
-permissive dependencies only). No proprietary model or decompiled material is
+permissive dependencies only): `LICENSING.md`, `CLA.md`, and `licenses/`
+(Go), which checks every shipped crate, npm package and Gradle dependency and
+writes the notices the Settings page links. No proprietary model or decompiled material is
 ever committed (upstream's `.gitignore` already covers it).
 
 ## 9. Phases
@@ -230,8 +240,16 @@ ever committed (upstream's `.gitignore` already covers it).
    HomeAPI: a periodic, change-only copy of nights and ring facts to the
    owner's HomeAPI server, and restoring the ring from it on a new install.
    The release workflow (`openring-release.yml`). Not yet on a real ring.
-4. Server mode (a Linux box syncs; the phone is a thin client), and scores as
-   upstream ports them.
+4. **Your data and server mode** (done): export of the database, re-decoding
+   stored events after a decoder upgrade, the key sealed with a Keystore key,
+   sync on the charger, the event log. Server mode: `openring serve` keeps
+   its token (`openring token`), the first screen can "Use a server", and the
+   app then shows the server's pages, origin-locked, with nothing running on
+   the phone (`AppMode`, `ModeStore`); Settings and the error screen switch
+   back. Switching moves no data. The licence check (`licenses/`, Go) and
+   the third-party notices; the CLA. Tried on a Ring 4.
+5. Scores, as upstream ports them: upstream computes them only in its Python
+   tools, against a personal calibration, so the Night page says so for now.
 
 ## 10. HomeAPI
 

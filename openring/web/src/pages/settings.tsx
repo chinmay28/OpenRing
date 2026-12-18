@@ -6,6 +6,8 @@ import { ModeCard } from './mode.tsx';
 
 /** Where the source is: AGPL §13 asks a network service to offer it. */
 export const SOURCE_URL = 'https://github.com/chinmay28/OpenRing';
+/** Written by the build (`licenses notices`), served beside the pages. */
+export const NOTICES_URL = '/third-party-notices.txt';
 export const UPSTREAM_URL = 'https://github.com/Th0rgal/open_oura';
 
 export function SettingsPage() {
@@ -37,7 +39,9 @@ export function SettingsPage() {
           <a href={UPSTREAM_URL}>open_oura</a>, whose code is MIT-licensed.
           Not affiliated with or endorsed by Oura.
         </p>
-        <p className="sub"><a href={SOURCE_URL}>Source code</a></p>
+        <p className="sub">
+          <a href={SOURCE_URL}>Source code</a> · <a href={NOTICES_URL}>Third-party notices</a>
+        </p>
       </div>
       <DataCard />
     </Page>

@@ -70,10 +70,40 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: openring/web/package-lock.json
+      # The build writes the third-party notices: the licence check (Go) over
+      # the engine's crates (cargo metadata) and these npm packages.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: openring/licenses/go.mod
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
+
+  licences:
+    name: Dependency licences (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: openring/licenses
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: openring/licenses/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # node_modules holds the npm packages' licence texts.
+      - run: npm ci --no-audit --no-fund
+        working-directory: openring/web
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Every shipped dependency is permissive
+        run: go run . check
 
   icons:
     name: Icons match the artwork (Go)
@@ -113,6 +143,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: openring/licenses/go.mod
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: openring
