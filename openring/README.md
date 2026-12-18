@@ -58,7 +58,7 @@ one tap. API:
 | `GET /api/health` | version, upstream commit, API level |
 | `GET /api/ring` | device, battery, event totals, link and sync state |
 | `POST /api/ring/sync`, `GET /api/ring/sync` | start a sync (202, 409 while running); its status |
-| `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
+| `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages (the ring's, or estimated), and what is available |
 | `GET /api/events` | the ring's events: counts by kind and the newest 100 |
 | `GET /api/live/hr` | live heart rate (server-sent events) |
 | `GET /api/activity` | activity by the quarter hour, workouts, steps by the hour (each estimate and their average) |

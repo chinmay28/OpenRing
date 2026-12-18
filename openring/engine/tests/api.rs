@@ -191,7 +191,7 @@ async fn nights_list_and_detail() {
         json!({
             "nights": [],
             "undated_nights": 0,
-            "available": { "stages": "pending", "hr": false, "hrv": false, "temperature": false, "spo2": false }
+            "available": { "stages": "pending", "estimating": 0, "hr": false, "hrv": false, "temperature": false, "spo2": false }
         })
     );
     let (status, body) = call(&app, As::Page, Method::GET, "/api/events", None).await;
@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 6);
+    assert_eq!(body["api_level"], 7);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 

@@ -36,6 +36,7 @@ pub mod pair;
 pub mod relay;
 pub mod ringops;
 pub mod seal;
+pub mod staging;
 pub mod steps;
 pub mod sync;
 pub mod token;

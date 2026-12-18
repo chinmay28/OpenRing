@@ -9,8 +9,11 @@
 //!   analysis detected; one the [`Clock`] can't date is counted, not shown;
 //! - stages are the ring's own hypnogram (`sleep_phase_data` `0x5a`, or the
 //!   older `0x4b`/`0x4e`) when it sent one for that night, laid from the
-//!   start of the bedtime. Otherwise `stages` is `None`: staging from raw
-//!   signals waits for upstream (its stager needs inputs no client builds yet);
+//!   start of the bedtime. Otherwise they are estimated from the night's
+//!   beats, motion and temperature by upstream's stager ([`crate::staging`]),
+//!   read from its [`StageCache`]: a night not staged yet is listed in
+//!   [`Timeline::pending`] for the engine to stage in the background, and
+//!   has `stages: None` until then;
 //! - heart rate from the IBI stream (`0x60`), or the 5-minute `hrv_event`
 //!   (`0x5d`) where there are no beats; HRV (RMSSD) from `0x5d`; skin
 //!   temperature from `sleep_temp_event` (`0x75`), else `temp_event` (`0x46`);
@@ -27,6 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::clock::{Clock, ClockRow};
+use crate::staging::{self, StageCache};
 
 /// Nights in a personal baseline (as upstream's `TRAIL`).
 pub const BASELINE_NIGHTS: usize = 14;
@@ -75,10 +79,12 @@ impl Series {
     }
 }
 
-/// The ring's hypnogram for a night: one code per 30 s from the start of the
-/// bedtime (0 deep, 1 light, 2 REM, 3 awake), and its summary.
+/// A night's hypnogram: one code per 30 s from the start of the bedtime
+/// (0 deep, 1 light, 2 REM, 3 awake), and its summary.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Stages {
+    /// `ring`: the ring's own; `estimated`: upstream's stager, from the
+    /// night's beats, motion and temperature.
     pub source: &'static str,
     pub epoch_s: u32,
     pub codes: Vec<u8>,
@@ -90,6 +96,12 @@ pub struct Stages {
     pub onset_latency_s: u32,
     pub wake_count: u32,
     pub efficiency: f64,
+    /// Awake between falling asleep and the last waking.
+    pub waso_s: u32,
+    /// From falling asleep to the first REM.
+    pub rem_latency_s: Option<u32>,
+    /// The longest unbroken deep sleep.
+    pub longest_deep_s: u32,
 }
 
 /// A personal reference for one metric.
@@ -110,6 +122,12 @@ pub struct Summary {
     pub time_in_bed_s: i64,
     pub total_sleep_s: Option<u32>,
     pub efficiency: Option<f64>,
+    /// Where the stages come from (`ring`, `estimated`), when there are any.
+    pub stages_source: Option<&'static str>,
+    pub deep_s: Option<u32>,
+    pub light_s: Option<u32>,
+    pub rem_s: Option<u32>,
+    pub awake_s: Option<u32>,
     pub hr_lowest: Option<f64>,
     pub hr_average: Option<f64>,
     pub hrv_average: Option<f64>,
@@ -154,8 +172,11 @@ pub struct NightSeries {
 /// What the store holds that can be shown: which metrics have any data.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Available {
-    /// `ring` when some night has the ring's hypnogram, else `pending`.
+    /// `ring` when some night has the ring's hypnogram, `estimated` when
+    /// some has estimated ones, else `pending`.
     pub stages: &'static str,
+    /// Nights whose stages are being estimated.
+    pub estimating: usize,
     pub hr: bool,
     pub hrv: bool,
     pub temperature: bool,
@@ -166,6 +187,7 @@ impl Default for Available {
     fn default() -> Available {
         Available {
             stages: "pending",
+            estimating: 0,
             hr: false,
             hrv: false,
             temperature: false,
@@ -181,6 +203,12 @@ pub struct Timeline {
     /// Bedtimes the clock could not place on the calendar.
     pub undated_nights: usize,
     pub available: Available,
+    /// Nights to stage: without the ring's hypnogram, not in the cache yet.
+    #[serde(skip)]
+    pub pending: Vec<staging::Window>,
+    /// Every night's stage key, for the cache to keep.
+    #[serde(skip)]
+    pub stage_keys: Vec<String>,
 }
 
 /// An event the nights need, parsed and dated.
@@ -208,8 +236,15 @@ pub fn ring_clock(rows: &[EventRow]) -> Clock {
 }
 
 impl Timeline {
+    /// Nights with the ring's stages only.
     pub fn build(rows: &[EventRow]) -> Timeline {
+        Timeline::build_with(rows, &StageCache::default())
+    }
+
+    /// Nights, with estimated stages from `cache` where the ring sent none.
+    pub fn build_with(rows: &[EventRow], cache: &StageCache) -> Timeline {
         let clock = ring_clock(rows);
+        let inputs = staging::Inputs::new(rows);
 
         let wanted = [
             TAG_TEMP,
@@ -254,7 +289,8 @@ impl Timeline {
         events.sort_by(|a, b| a.unix.total_cmp(&b.unix));
 
         let mut timeline = Timeline::default();
-        let mut windows: Vec<(i64, i64, i64, i64)> = Vec::new(); // start/end unix, start/end ds
+        // start/end unix, start/end ds, the bedtime's capture
+        let mut windows: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
         for (&(start_ds, end_ds), &captured) in &bedtimes {
             let dated = (clock.date(start_ds, captured), clock.date(end_ds, captured));
             let (Ok(s), Ok(e)) = dated else {
@@ -265,11 +301,11 @@ impl Timeline {
             if e <= s || e - s > MAX_NIGHT_S {
                 continue;
             }
-            windows.push((s, e, start_ds, end_ds));
+            windows.push((s, e, start_ds, end_ds, captured));
         }
         windows.sort();
         // Overlapping windows are one night re-detected: keep the longest.
-        let mut merged: Vec<(i64, i64, i64, i64)> = Vec::new();
+        let mut merged: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
         for w in windows {
             match merged.last_mut() {
                 Some(last) if w.0 < last.1 => {
@@ -281,18 +317,41 @@ impl Timeline {
             }
         }
 
-        for (start, end, start_ds, end_ds) in merged {
-            timeline
-                .nights
-                .push(night(&events, start, end, start_ds, end_ds));
+        for (start, end, start_ds, end_ds, captured) in merged {
+            let mut n = night(&events, start, end, start_ds, end_ds);
+            if n.stages.is_none() {
+                if let Some(key) = inputs.night_key(start_ds, end_ds) {
+                    match cache.get(&key) {
+                        Some(Some(codes)) => {
+                            n.set_stages(stages_of(codes, "estimated", end - start))
+                        }
+                        Some(None) => {}
+                        None => timeline.pending.push(staging::Window {
+                            key: key.clone(),
+                            start_ds,
+                            end_ds,
+                            captured,
+                            start_unix: start,
+                            end_unix: end,
+                        }),
+                    }
+                    timeline.stage_keys.push(key);
+                }
+            }
+            timeline.nights.push(n);
         }
         apply_baselines(&mut timeline.nights);
         timeline.available = Available {
-            stages: if timeline.nights.iter().any(|n| n.stages.is_some()) {
-                "ring"
-            } else {
-                "pending"
+            stages: match timeline
+                .nights
+                .iter()
+                .filter_map(|n| n.summary.stages_source)
+                .max_by_key(|s| *s == "ring")
+            {
+                Some(source) => source,
+                None => "pending",
             },
+            estimating: timeline.pending.len(),
             hr: timeline.nights.iter().any(|n| !n.series.hr.is_empty()),
             hrv: timeline.nights.iter().any(|n| !n.series.hrv.is_empty()),
             temperature: timeline
@@ -306,6 +365,20 @@ impl Timeline {
 
     pub fn night(&self, id: i64) -> Option<&Night> {
         self.nights.iter().find(|n| n.summary.id == id)
+    }
+}
+
+impl Night {
+    fn set_stages(&mut self, stages: Stages) {
+        let s = &mut self.summary;
+        s.total_sleep_s = Some(stages.total_sleep_s);
+        s.efficiency = Some(stages.efficiency);
+        s.stages_source = Some(stages.source);
+        s.deep_s = Some(stages.deep_s);
+        s.light_s = Some(stages.light_s);
+        s.rem_s = Some(stages.rem_s);
+        s.awake_s = Some(stages.awake_s);
+        self.stages = Some(stages);
     }
 }
 
@@ -382,14 +455,19 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
     let spo2 = bucket(&spo2, |v| mean(v.iter().copied()).unwrap_or(0.0));
     let stages = stages(events, start, end, start_ds, end_ds);
 
-    Night {
+    let mut night = Night {
         summary: Summary {
             id: start,
             start_unix: start,
             end_unix: end,
             time_in_bed_s: end - start,
-            total_sleep_s: stages.as_ref().map(|s| s.total_sleep_s),
-            efficiency: stages.as_ref().map(|s| s.efficiency),
+            total_sleep_s: None,
+            efficiency: None,
+            stages_source: None,
+            deep_s: None,
+            light_s: None,
+            rem_s: None,
+            awake_s: None,
             hr_lowest: hr.min(),
             hr_average: hr.mean().map(round1),
             hrv_average: hrv.mean().map(round1),
@@ -398,14 +476,18 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
             spo2_average: spo2.mean().map(round1),
             baselines: Baselines::default(),
         },
-        stages,
+        stages: None,
         series: NightSeries {
             hr,
             hrv,
             temperature,
             spo2,
         },
+    };
+    if let Some(s) = stages {
+        night.set_stages(s);
     }
+    night
 }
 
 /// The ring's hypnogram pages for this bedtime, in order, laid from its start.
@@ -438,10 +520,36 @@ fn stages(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) ->
     if codes.len() * 2 < epochs {
         return None;
     }
-    let s = sleep::summarize(&codes, Some((end - start) as u32));
-    Some(Stages {
-        source: "ring",
-        epoch_s: sleep::EPOCH_SECONDS,
+    Some(stages_of(codes, "ring", end - start))
+}
+
+/// A hypnogram and its summary: upstream's `sleep::summarize`, and what it
+/// leaves out (wake after sleep onset, REM latency, the longest deep run).
+pub fn stages_of(codes: Vec<u8>, source: &'static str, time_in_bed_s: i64) -> Stages {
+    const AWAKE: u8 = 3;
+    let epoch = sleep::EPOCH_SECONDS;
+    let s = sleep::summarize(&codes, Some(time_in_bed_s.max(0) as u32));
+    let asleep = |c: &u8| *c <= 2;
+    let first = codes.iter().position(asleep);
+    let last = codes.iter().rposition(asleep);
+    let (waso_s, rem_latency_s) = match (first, last) {
+        (Some(f), Some(l)) => (
+            codes[f..=l].iter().filter(|&&c| c == AWAKE).count() as u32 * epoch,
+            codes[f..]
+                .iter()
+                .position(|&c| c == 2)
+                .map(|i| i as u32 * epoch),
+        ),
+        _ => (0, None),
+    };
+    let longest_deep_s = codes
+        .split(|&c| c != 0)
+        .map(|run| run.len() as u32 * epoch)
+        .max()
+        .unwrap_or(0);
+    Stages {
+        source,
+        epoch_s: epoch,
         codes,
         total_sleep_s: s.total_sleep_s,
         deep_s: s.deep_s,
@@ -451,7 +559,10 @@ fn stages(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) ->
         onset_latency_s: s.onset_latency_s,
         wake_count: s.wake_count,
         efficiency: (s.efficiency * 1000.0).round() / 1000.0,
-    })
+        waso_s,
+        rem_latency_s,
+        longest_deep_s,
+    }
 }
 
 /// oura-protocol's phase names, in `SleepPhase_OSSAv1` order.
@@ -668,6 +779,7 @@ mod tests {
             t.available,
             Available {
                 stages: "ring",
+                estimating: 0,
                 hr: true,
                 hrv: true,
                 temperature: true,
@@ -690,16 +802,21 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "awake_s",
                 "baselines",
+                "deep_s",
                 "efficiency",
                 "end_unix",
                 "hr_average",
                 "hr_lowest",
                 "hrv_average",
                 "id",
+                "light_s",
+                "rem_s",
                 "series",
                 "spo2_average",
                 "stages",
+                "stages_source",
                 "start_unix",
                 "temperature",
                 "temperature_deviation",
@@ -722,6 +839,33 @@ mod tests {
         assert_eq!(v["series"]["hr"]["points"][0], json!([T0, 50.0]));
         assert_eq!(v["stages"]["source"], "ring");
         assert_eq!(v["stages"]["epoch_s"], 30);
+        assert_eq!(v["stages_source"], "ring");
+        assert_eq!(v["deep_s"], 7_200);
+        let stage_keys: Vec<&str> = v["stages"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            stage_keys,
+            [
+                "awake_s",
+                "codes",
+                "deep_s",
+                "efficiency",
+                "epoch_s",
+                "light_s",
+                "longest_deep_s",
+                "onset_latency_s",
+                "rem_latency_s",
+                "rem_s",
+                "source",
+                "total_sleep_s",
+                "wake_count",
+                "waso_s"
+            ]
+        );
         assert_eq!(
             v["baselines"],
             json!({ "hr_lowest": null, "hrv_average": null, "temperature": null, "total_sleep_s": null })
@@ -811,6 +955,101 @@ mod tests {
         let t = build(rows);
         assert_eq!(t.nights.len(), 1);
         assert_eq!(t.nights[0].summary.time_in_bed_s, 28_800);
+    }
+
+    /// An 8-hour night of raw signals only, as the stager reads them: beats
+    /// (`0x60`), motion every 30 s (`0x72`), temperature (`0x75`).
+    pub(crate) fn raw_night(offset: i64) -> Vec<EventRow> {
+        let mut seed = 7u64;
+        let mut rnd = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) as f64) / (1u64 << 31) as f64
+        };
+        let mut rows = vec![bedtime(offset, offset + 8 * 3600)];
+        for k in 0..960 {
+            let t = offset + k * 30;
+            // Restless at either end, still in the middle.
+            let m = if !(60..900).contains(&k) { 2.0 } else { 0.05 } * (0.5 + rnd());
+            rows.push(ev(
+                t + 30,
+                0x72,
+                json!({ "acm_mad": [m * 0.3, m, m * 0.5, rnd() * 0.2, rnd() * 0.5, rnd() * 0.1] }),
+            ));
+            let ibi: Vec<i64> = (0..30).map(|_| 950 + (100.0 * rnd()) as i64).collect();
+            let amp: Vec<i64> = (0..30).map(|_| 100 + (50.0 * rnd()) as i64).collect();
+            rows.push(ev(
+                t + 29,
+                TAG_IBI,
+                json!({ "ibi_ms": ibi, "amplitude": amp, "hr_bpm": [60] }),
+            ));
+            if k % 10 == 9 {
+                let c: Vec<f64> = (0..10).map(|_| 34.0 + rnd() * 0.5).collect();
+                rows.push(ev(t + 30, TAG_SLEEP_TEMP, json!({ "temps_c": c })));
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn without_a_hypnogram_stages_are_estimated_and_cached() {
+        let mut rows = vec![anchor()];
+        rows.extend(raw_night(0));
+        rows.sort_by_key(|r| (r.3, r.0));
+        let t = Timeline::build(&rows);
+        assert!(t.nights[0].stages.is_none());
+        assert_eq!(t.pending.len(), 1);
+        assert_eq!(t.available.estimating, 1);
+        assert_eq!(t.available.stages, "pending");
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("openring.sqlite");
+        let keep: Vec<&str> = t.stage_keys.iter().map(String::as_str).collect();
+        let mut cache = StageCache::default();
+        let mut published = 0;
+        let n = staging::stage_pending(
+            &db,
+            &rows,
+            &ring_clock(&rows),
+            &t.pending,
+            &keep,
+            &mut cache,
+            &mut |_| published += 1,
+        )
+        .unwrap();
+        assert_eq!((n, published), (1, 1));
+        assert_eq!(StageCache::load(&db), cache, "saved");
+
+        let t = Timeline::build_with(&rows, &cache);
+        assert!(t.pending.is_empty());
+        assert_eq!(t.available.stages, "estimated");
+        let n = &t.nights[0];
+        let st = n.stages.as_ref().expect("estimated stages");
+        assert_eq!(st.source, "estimated");
+        assert_eq!(st.codes.len(), 960);
+        assert_eq!(st.deep_s + st.light_s + st.rem_s + st.awake_s, 28_800);
+        assert!(st.total_sleep_s > 0);
+        assert_eq!(n.summary.stages_source, Some("estimated"));
+        assert_eq!(n.summary.total_sleep_s, Some(st.total_sleep_s));
+        assert_eq!(n.summary.deep_s, Some(st.deep_s));
+    }
+
+    #[test]
+    fn stage_details() {
+        // awake, light, deep, deep, awake, REM, light, awake
+        let st = stages_of(vec![3, 1, 0, 0, 3, 2, 1, 3], "ring", 240);
+        assert_eq!(st.onset_latency_s, 30);
+        assert_eq!(st.waso_s, 30, "the wake between sleeps, not the edges");
+        assert_eq!(st.rem_latency_s, Some(120));
+        assert_eq!(st.longest_deep_s, 60);
+        assert_eq!(st.total_sleep_s, 150);
+        assert_eq!(st.efficiency, 0.625);
+        let st = stages_of(vec![3, 3], "ring", 60);
+        assert_eq!(
+            (st.waso_s, st.rem_latency_s, st.longest_deep_s),
+            (0, None, 0)
+        );
     }
 
     #[test]

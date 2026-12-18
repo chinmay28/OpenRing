@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { Night, NightList } from '../api.ts';
+import type { Night, NightList, Stages } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
 import { clock, duration, nightTitle, num, percent, signed, versus } from '../format.ts';
@@ -10,7 +11,15 @@ import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 export function NightPage() {
   const api = useApi();
   const { id } = useParams();
-  const [list] = useLoad(() => api.nights(), []);
+  const [list, reload] = useLoad(() => api.nights(), []);
+  const estimating = list.state === 'ready' ? list.data.available.estimating : 0;
+  // While the engine estimates stages, look again now and then: each night
+  // shows its stages as soon as it is done.
+  useEffect(() => {
+    if (estimating === 0) return;
+    const timer = setTimeout(reload, ESTIMATING_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [estimating, list, reload]);
   if (list.state !== 'ready') return <Page title="Last night"><Pending loaded={list} /></Page>;
   const nights = list.data.nights;
   if (nights.length === 0) return <Page title="Last night"><NoNights list={list.data} /></Page>;
@@ -20,7 +29,7 @@ export function NightPage() {
   if (index < 0) return <Page title="Night"><p className="error" role="alert">No such night.</p></Page>;
   return (
     <Page title={index === nights.length - 1 ? 'Last night' : 'Night'}>
-      <NightDetail id={wanted} prev={nights[index - 1]?.id} next={nights[index + 1]?.id} />
+      <NightDetail id={wanted} prev={nights[index - 1]?.id} next={nights[index + 1]?.id} estimating={estimating} />
     </Page>
   );
 }
@@ -43,9 +52,13 @@ function NoNights(props: { list: NightList }) {
   );
 }
 
-function NightDetail(props: { id: number; prev: number | undefined; next: number | undefined }) {
+/** How often the page looks again while stages are being estimated. */
+export const ESTIMATING_POLL_MS = 5000;
+
+function NightDetail(props: { id: number; prev: number | undefined; next: number | undefined; estimating: number }) {
   const api = useApi();
-  const [night] = useLoad(() => api.night(props.id), [props.id]);
+  // A night still being staged is read again as the count goes down.
+  const [night] = useLoad(() => api.night(props.id), [props.id, props.estimating]);
   if (night.state !== 'ready') return <Pending loaded={night} />;
   const n = night.data;
   return (
@@ -58,10 +71,9 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
         </h2>
         <div className="big">{duration(n.total_sleep_s ?? n.time_in_bed_s)}</div>
         <div className="sub">{n.total_sleep_s != null ? 'asleep' : 'in bed'} · {clock(n.start_unix)} – {clock(n.end_unix)}</div>
-        {n.stages ? <StagesCard night={n} /> : (
-          <p className="note">Sleep stages pending: the ring sent no hypnogram for this night.</p>
-        )}
+        {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} />}
       </div>
+      {n.stages && <StageDetails stages={n.stages} />}
       <Tiles night={n} />
       {(n.series.hr.points.length > 0 || n.series.hrv.points.length > 0) && (
         <div className="card">
@@ -92,18 +104,72 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
   );
 }
 
+function NoStages(props: { estimating: number }) {
+  if (props.estimating > 0) {
+    return (
+      <p className="note" role="status">
+        Estimating sleep stages from the night's heart beats, motion and temperature
+        ({props.estimating} night{props.estimating === 1 ? '' : 's'} to go)…
+      </p>
+    );
+  }
+  return (
+    <p className="note">
+      No sleep stages for this night: the ring sent no hypnogram, and it recorded too little
+      heart rate, motion or temperature to estimate them.
+    </p>
+  );
+}
+
+/** Each stage's share: of the time asleep, and awake of the time in bed. */
+export function stageShares(s: Stages): { code: number; seconds: number; share: number }[] {
+  const asleep = Math.max(s.total_sleep_s, 1);
+  const inBed = Math.max(s.total_sleep_s + s.awake_s, 1);
+  return [
+    { code: DEEP, seconds: s.deep_s, share: s.deep_s / asleep },
+    { code: LIGHT, seconds: s.light_s, share: s.light_s / asleep },
+    { code: REM, seconds: s.rem_s, share: s.rem_s / asleep },
+    { code: AWAKE, seconds: s.awake_s, share: s.awake_s / inBed },
+  ];
+}
+
 function StagesCard(props: { night: Night }) {
   const s = props.night.stages!;
-  const parts: [number, number][] = [[AWAKE, s.awake_s], [REM, s.rem_s], [LIGHT, s.light_s], [DEEP, s.deep_s]];
+  const longest = Math.max(s.deep_s, s.light_s, s.rem_s, s.awake_s, 1);
   return (
     <>
       <Hypnogram codes={s.codes} />
-      <div className="legend">
-        {parts.map(([code, secs]) => (
-          <span key={code}><i style={{ background: STAGE_COLOR[code] }} />{STAGE_NAME[code]} {duration(secs)}</span>
+      <div className="stages" role="list" aria-label="Time in each stage">
+        {stageShares(s).map(({ code, seconds, share }) => (
+          <div className="stage" role="listitem" key={code}>
+            <span>{STAGE_NAME[code]}</span>
+            <i><b style={{ width: `${(seconds / longest) * 100}%`, background: STAGE_COLOR[code] }} /></i>
+            <span>{duration(seconds)}</span>
+            <em>{percent(share)}</em>
+          </div>
         ))}
       </div>
+      <p className="note">
+        {s.source === 'ring'
+          ? "The ring's own sleep stages."
+          : 'Estimated by Open Ring from the night\'s heart beats, motion and temperature (upstream\'s sleep stager): an estimate, not a sleep lab\'s.'}
+        {' '}Deep, light and REM are shares of the time asleep; awake, of the time in bed.
+      </p>
     </>
+  );
+}
+
+function StageDetails(props: { stages: Stages }) {
+  const s = props.stages;
+  return (
+    <div className="tiles">
+      <Tile label="Fell asleep in" value={duration(s.onset_latency_s)} />
+      <Tile label="Awake after falling asleep" value={duration(s.waso_s)} />
+      <Tile label="Woke up" value={num(s.wake_count)} unit={s.wake_count === 1 ? 'time' : 'times'} />
+      <Tile label="First REM after" value={duration(s.rem_latency_s)} />
+      <Tile label="Longest deep sleep" value={duration(s.longest_deep_s)} />
+      <Tile label="Efficiency" value={percent(s.efficiency)} />
+    </div>
   );
 }
 
@@ -127,7 +193,6 @@ function Tiles(props: { night: Night }) {
         {...(hr ? { note: `${signed(hr.delta, 0)} vs usual`, good: !hr.higher } : {})} />
       <Tile label="Average HRV" value={num(n.hrv_average)} unit="ms"
         {...(hrv ? { note: `${signed(hrv.delta, 0)} vs usual`, good: hrv.higher } : {})} />
-      <Tile label="Efficiency" value={percent(n.efficiency)} />
       <Tile label="Temperature" value={signed(n.temperature_deviation == null ? null : tempDelta(n.temperature_deviation))} unit={tempLabel()}
         {...(n.temperature_deviation == null && n.temperature != null ? { note: `${num(temp(n.temperature), 1)} ${tempLabel()}, no baseline yet` } : {})} />
       {n.spo2_average != null && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}

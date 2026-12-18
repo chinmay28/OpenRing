@@ -10,7 +10,9 @@ export function summary(i: number, over: Partial<Summary> = {}): Summary {
   const start = T0 + i * DAY;
   return {
     id: start, start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
-    total_sleep_s: 7 * 3600 + 30 * 60, efficiency: 0.94, hr_lowest: 48, hr_average: 53.2,
+    total_sleep_s: 7 * 3600 + 30 * 60, efficiency: 0.94,
+    stages_source: 'ring', deep_s: 5400, light_s: 13_500, rem_s: 7 * 3600 + 30 * 60 - 5400 - 13_500, awake_s: 1800,
+    hr_lowest: 48, hr_average: 53.2,
     hrv_average: 61.5, temperature: 35.4, temperature_deviation: 0.3, spo2_average: 96.5,
     baselines: {
       hr_lowest: i > 0 ? { mean: 50, nights: i } : null,
@@ -29,6 +31,7 @@ export function night(s: Summary, over: Partial<Night> = {}): Night {
     stages: {
       source: 'ring', epoch_s: 30, codes, total_sleep_s: 28_800, deep_s: 7200, light_s: 14_400,
       rem_s: 7200, awake_s: 0, onset_latency_s: 0, wake_count: 0, efficiency: 1,
+      waso_s: 0, rem_latency_s: 7200, longest_deep_s: 7200,
     },
     series: {
       hr: { points: [[s.start_unix, 55], [s.start_unix + 300, 50], [s.start_unix + 600, 48]] },
@@ -94,12 +97,12 @@ export function features(): Features {
 
 export class FakeApi implements Api {
   list: NightList = { nights: [summary(0), summary(1), summary(2)], undated_nights: 0,
-    available: { stages: 'ring', hr: true, hrv: true, temperature: true, spo2: true } };
+    available: { stages: 'ring', estimating: 0, hr: true, hrv: true, temperature: true, spo2: true } };
   details = new Map<number, Night>();
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 6;
+  apiLevel = 7;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };

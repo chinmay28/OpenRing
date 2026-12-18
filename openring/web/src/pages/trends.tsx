@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import type { Body, Summary, Weight } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
-import { Bars, TimeChart } from '../components/charts.tsx';
+import { Bars, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
+import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 import { stepsByDay } from './activity.tsx';
-import { duration, num, signed } from '../format.ts';
+import { duration, num, percent, signed } from '../format.ts';
 import { tempDelta, tempLabel } from '../units.ts';
 
 export const RANGES = [
@@ -44,7 +45,46 @@ const METRICS: Metric[] = [
     show: (v) => `${signed(v == null ? null : tempDelta(v))} ${tempLabel()}`, color: 'var(--warm)' },
   { label: 'Sleep', value: (n) => n.total_sleep_s ?? n.time_in_bed_s,
     baseline: (n) => n.baselines.total_sleep_s?.mean ?? null, show: duration, color: 'var(--light)' },
+  { label: 'Deep sleep', value: (n) => n.deep_s, baseline: () => null, show: duration, color: 'var(--deep)' },
+  { label: 'REM sleep', value: (n) => n.rem_s, baseline: () => null, show: duration, color: 'var(--rem)' },
 ];
+
+/** The mean time in each stage over the nights that have stages, and how many do. */
+export function stageMix(nights: Summary[]): { nights: number; estimated: number; mean: Record<number, number> } | null {
+  const staged = nights.filter((n) => n.stages_source != null);
+  if (staged.length === 0) return null;
+  const avg = (f: (n: Summary) => number | null) => meanOf(staged.map(f)) ?? 0;
+  return {
+    nights: staged.length,
+    estimated: staged.filter((n) => n.stages_source === 'estimated').length,
+    mean: { [DEEP]: avg((n) => n.deep_s), [LIGHT]: avg((n) => n.light_s), [REM]: avg((n) => n.rem_s), [AWAKE]: avg((n) => n.awake_s) },
+  };
+}
+
+/** A typical night of the range: the mean time in each stage, as one bar. */
+function StageMixCard(props: { nights: Summary[] }) {
+  const mix = stageMix(props.nights);
+  if (!mix) return null;
+  const order = [DEEP, LIGHT, REM, AWAKE];
+  const total = order.reduce((a, c) => a + (mix.mean[c] ?? 0), 0) || 1;
+  return (
+    <div className="card">
+      <h2><span>Sleep stages</span><span>a typical night</span></h2>
+      <div className="mix" role="img" aria-label="Average time in each stage">
+        {order.map((c) => <b key={c} style={{ width: `${((mix.mean[c] ?? 0) / total) * 100}%`, background: STAGE_COLOR[c] }} />)}
+      </div>
+      <div className="legend">
+        {order.map((c) => (
+          <span key={c}><i style={{ background: STAGE_COLOR[c] }} />{STAGE_NAME[c]} {duration(mix.mean[c] ?? 0)} · {percent((mix.mean[c] ?? 0) / total)}</span>
+        ))}
+      </div>
+      <div className="note">
+        {mix.nights} of {props.nights.length} nights with stages
+        {mix.estimated > 0 && ` · ${mix.estimated === mix.nights ? 'all' : mix.estimated} estimated`}
+      </div>
+    </div>
+  );
+}
 
 /** The weights of the last `days` days, counting back from the newest. */
 export function recentWeights(weights: Weight[], days: number): Weight[] {
@@ -119,9 +159,11 @@ export function TrendsPage() {
         ))}
       </div>
       {nights.length === 0 && <p className="sub">No nights yet.</p>}
+      <StageMixCard nights={nights} />
       {METRICS.map((m) => {
         if (nights.length === 0) return null;
         const values = nights.map(m.value);
+        if (values.every((v) => v == null)) return null;
         const avg = meanOf(values);
         return (
           <div className="card" key={m.label}>
