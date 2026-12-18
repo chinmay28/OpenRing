@@ -25,6 +25,12 @@ export interface Summary {
   time_in_bed_s: number;
   total_sleep_s: number | null;
   efficiency: number | null;
+  /** Where the night's stages come from, when it has any. */
+  stages_source: StageSource | null;
+  deep_s: number | null;
+  light_s: number | null;
+  rem_s: number | null;
+  awake_s: number | null;
   hr_lowest: number | null;
   hr_average: number | null;
   hrv_average: number | null;
@@ -37,8 +43,11 @@ export interface Summary {
 /** Stage codes, one per `epoch_s` from the night's start. */
 export const DEEP = 0, LIGHT = 1, REM = 2, AWAKE = 3;
 
+/** `ring`: the ring's own hypnogram; `estimated`: staged from the night's beats, motion and temperature. */
+export type StageSource = 'ring' | 'estimated';
+
 export interface Stages {
-  source: string;
+  source: StageSource;
   epoch_s: number;
   codes: number[];
   total_sleep_s: number;
@@ -49,6 +58,11 @@ export interface Stages {
   onset_latency_s: number;
   wake_count: number;
   efficiency: number;
+  /** Awake between falling asleep and the last waking. */
+  waso_s: number;
+  /** From falling asleep to the first REM; null without REM. */
+  rem_latency_s: number | null;
+  longest_deep_s: number;
 }
 
 export interface Night extends Summary {
@@ -57,7 +71,9 @@ export interface Night extends Summary {
 }
 
 export interface Available {
-  stages: 'ring' | 'pending';
+  stages: StageSource | 'pending';
+  /** Nights whose stages are being estimated now. */
+  estimating: number;
   hr: boolean;
   hrv: boolean;
   temperature: boolean;
@@ -225,7 +241,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 6;
+export const API_LEVEL = 7;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {

@@ -267,11 +267,25 @@ impl Engine {
     }
 
     /// The nights in the database, recomputed only when it has changed.
+    /// Nights still to be staged start being staged in the background:
+    /// each shows its stages once done.
     pub async fn nights(&self) -> Result<Arc<Timeline>, String> {
         let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || inner.analysis.timeline(&inner.data.db_path()))
+        let t = tokio::task::spawn_blocking(move || inner.analysis.timeline(&inner.data.db_path()))
             .await
-            .map_err(|e| format!("analysis thread: {e}"))?
+            .map_err(|e| format!("analysis thread: {e}"))??;
+        if !t.pending.is_empty() {
+            stage_in_background(&self.inner);
+        }
+        Ok(t)
+    }
+
+    /// Stages every pending night now (tests; the engine does it by itself).
+    pub async fn stage_nights(&self) -> Result<usize, String> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || inner.analysis.stage_pending(&inner.data.db_path()))
+            .await
+            .map_err(|e| format!("staging thread: {e}"))?
     }
 
     /// The ring's events: counts by kind and the newest, recomputed only when
@@ -872,7 +886,9 @@ async fn sync_once(inner: Arc<Inner>, progress: Progress) -> Result<SyncReport, 
     .await;
     let result = result.map_err(|e| SyncError::Engine(format!("sync thread: {e}")))?;
     if result.is_ok() {
-        // New nights: copy them to HomeAPI, if there is one, in the background.
+        // New nights: stage them, and copy them to HomeAPI, if there is one,
+        // in the background.
+        stage_in_background(&inner);
         let inner = inner.clone();
         tokio::task::spawn_blocking(move || match push_homeapi_blocking(&inner) {
             Ok(_) | Err(HomeApiError::NotConfigured) => {}
@@ -880,6 +896,23 @@ async fn sync_once(inner: Arc<Inner>, progress: Progress) -> Result<SyncReport, 
         });
     }
     result
+}
+
+/// Stages pending nights on a blocking thread, unless that is already
+/// running. A failure is logged: the nights stay pending, tried again on the
+/// next look.
+fn stage_in_background(inner: &Arc<Inner>) {
+    if inner.analysis.is_staging() {
+        return;
+    }
+    let inner = inner.clone();
+    tokio::task::spawn_blocking(move || {
+        match inner.analysis.stage_pending(&inner.data.db_path()) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("estimated the stages of {n} nights"),
+            Err(e) => tracing::warn!("staging nights: {e}"),
+        }
+    });
 }
 
 #[cfg(test)]

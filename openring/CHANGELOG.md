@@ -5,6 +5,15 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Sleep stages for every night: where the ring sent no hypnogram of its
+  own, deep, light, REM and awake are estimated from the night's heart
+  beats, motion and temperature by upstream's sleep stager (staged once in
+  the background, newest night first, and said to be an estimate). The
+  Night page shows the time and share of each stage, how long it took to
+  fall asleep, time awake after falling asleep, how often you woke, when
+  REM first came and the longest deep sleep; Trends adds deep and REM
+  sleep and a typical night's stage mix. API level 7.
+
 - Health Connect, beyond steps (Settings → Health Connect, each kind
   allowed separately; an install sharing steps keeps doing so and is
   offered the rest):

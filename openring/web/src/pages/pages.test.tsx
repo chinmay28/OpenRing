@@ -6,7 +6,8 @@ import { App } from '../app.tsx';
 import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
 import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
-import { lastDays, meanOf, recentWeights } from './trends.tsx';
+import { lastDays, meanOf, recentWeights, stageMix } from './trends.tsx';
+import { ESTIMATING_POLL_MS, stageShares } from './night.tsx';
 import { parseAccess } from './phonesteps.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
@@ -27,7 +28,6 @@ describe('Night', () => {
     expect(api.calls).toContain(`night ${T0 + 2 * 86_400}`);
     expect(screen.getByText('7h 30m')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Sleep stages' })).toBeInTheDocument();
-    expect(screen.getByText('Deep 2h 00m')).toBeInTheDocument();
     // 48 against a usual 50: lower resting heart rate reads as good.
     const tile = screen.getByText('Lowest heart rate').closest('.tile') as HTMLElement;
     expect(within(tile).getByText('−2 vs usual')).toHaveClass('up');
@@ -43,12 +43,57 @@ describe('Night', () => {
     expect(screen.getByLabelText('Later night')).toBeInTheDocument();
   });
 
-  it('says when stages are pending', async () => {
+  it('shows the time in each stage and the details', async () => {
+    show(new FakeApi());
+    const list = await screen.findByRole('list', { name: 'Time in each stage' });
+    const deep = within(list).getAllByRole('listitem')[0]!;
+    expect(deep).toHaveTextContent('Deep2h 00m25%');
+    expect(screen.getByText("The ring's own sleep stages.", { exact: false })).toBeInTheDocument();
+    const rem = screen.getByText('First REM after').closest('.tile') as HTMLElement;
+    expect(rem).toHaveTextContent('2h 00m');
+    expect(screen.getByText('Longest deep sleep')).toBeInTheDocument();
+    expect(screen.getByText('Woke up').closest('.tile')).toHaveTextContent('0times');
+  });
+
+  it('says when stages are estimated', async () => {
+    const api = new FakeApi();
+    const last = api.list.nights[2]!;
+    api.details.set(last.id, night(last, { stages: { ...night(last).stages!, source: 'estimated' } }));
+    show(api);
+    expect(await screen.findByText(/Estimated by Open Ring/)).toBeInTheDocument();
+  });
+
+  it('says why a night has no stages', async () => {
     const api = new FakeApi();
     const last = api.list.nights[2]!;
     api.details.set(last.id, night(last, { stages: null }));
     show(api);
-    expect(await screen.findByText(/Sleep stages pending/)).toBeInTheDocument();
+    expect(await screen.findByText(/No sleep stages for this night/)).toBeInTheDocument();
+    expect(screen.queryByText('Fell asleep in')).toBeNull();
+  });
+
+  it('shows the stages once they are estimated', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = new FakeApi();
+      const last = api.list.nights[2]!;
+      api.list = { ...api.list, available: { ...api.list.available, estimating: 2 } };
+      api.details.set(last.id, night(last, { stages: null }));
+      show(api);
+      expect(await screen.findByText(/2 nights to go/)).toBeInTheDocument();
+      // The engine finishes: the next look finds the stages.
+      api.list = { ...api.list, available: { ...api.list.available, estimating: 0 } };
+      api.details.delete(last.id);
+      await act(async () => { await vi.advanceTimersByTimeAsync(ESTIMATING_POLL_MS); });
+      expect(await screen.findByRole('list', { name: 'Time in each stage' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares stages of the time asleep, awake of the time in bed', () => {
+    const s = { ...night(summary(0)).stages!, deep_s: 3600, light_s: 3600, rem_s: 0, awake_s: 2400, total_sleep_s: 7200 };
+    expect(stageShares(s).map((x) => Math.round(x.share * 100))).toEqual([50, 50, 0, 25]);
   });
 
   it('explains an empty database', async () => {
@@ -66,6 +111,16 @@ describe('Night', () => {
 });
 
 describe('Trends', () => {
+  it('averages the stages of the nights that have them', () => {
+    const none = summary(2, { stages_source: null, deep_s: null, light_s: null, rem_s: null, awake_s: null });
+    const est = summary(1, { stages_source: 'estimated', deep_s: 3600, light_s: 3600, rem_s: 3600, awake_s: 0 });
+    const mix = stageMix([summary(0), est, none])!;
+    expect(mix.nights).toBe(2);
+    expect(mix.estimated).toBe(1);
+    expect(mix.mean[0]).toBe((5400 + 3600) / 2);
+    expect(stageMix([none])).toBeNull();
+  });
+
   it('picks the last days from the newest night', () => {
     const nights = [summary(0), summary(10), summary(20), summary(25)];
     expect(lastDays(nights, 7).map((n) => n.id)).toEqual([summary(20).id, summary(25).id]);
@@ -81,9 +136,12 @@ describe('Trends', () => {
     show(api, '/trends');
     expect(await screen.findByRole('img', { name: 'Lowest heart rate' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'HRV' })).toBeInTheDocument();
-    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(4);
+    expect(screen.getByRole('img', { name: 'Deep sleep' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Average time in each stage' })).toBeInTheDocument();
+    // Six metrics and the stage mix.
+    expect(screen.getAllByText(/6 of 6 nights/)).toHaveLength(7);
     await userEvent.click(screen.getByRole('tab', { name: '7 d' }));
-    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(4);
+    expect(screen.getAllByText(/5 of 5 nights/)).toHaveLength(7);
     expect(screen.getByRole('tab', { name: '7 d' })).toHaveAttribute('aria-selected', 'true');
   });
 });

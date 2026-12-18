@@ -25,4 +25,7 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 6: Health Connect beyond steps (`/_engine/health`): workouts labelling and
 ///    adding to activity's, measured weight and distance, the phone's
 ///    calories; weights over time (`/api/body`).
-pub const API_LEVEL: u32 = 6;
+/// 7: estimated sleep stages (`stages.source` `estimated`, `available.estimating`),
+///    stage times in night summaries, stage details (`waso_s`, `rem_latency_s`,
+///    `longest_deep_s`).
+pub const API_LEVEL: u32 = 7;

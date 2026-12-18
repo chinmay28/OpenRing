@@ -3,20 +3,32 @@
 //! [`Timeline::build`] reads every event, which is cheap next to a sync but
 //! not next to a page load; this keeps the last result and rebuilds only when
 //! the database's [`fingerprint`] moves (a sync stored something, a decoder
-//! upgrade re-decoded it, the phone added a clock anchor).
+//! upgrade re-decoded it, the phone added a clock anchor) or the
+//! [`StageCache`] gained a night.
+//!
+//! [`Analysis::stage_pending`] estimates the stages of the nights the
+//! timeline lists as pending, one at a time, each published as it is done.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use oura_store::Store;
 
 use crate::activity::Activity;
 use crate::events::{EventLog, RECENT};
-use crate::nights::Timeline;
+use crate::nights::{ring_clock, Timeline};
+use crate::staging::{self, StageCache};
 
 #[derive(Default)]
 pub struct Analysis {
     last: Mutex<Option<(String, Arc<Analyzed>)>>,
+    /// Estimated stages, loaded from beside the database on first use.
+    stages: Mutex<Option<StageCache>>,
+    /// Moves with every night the cache gains: part of the fingerprint.
+    stages_generation: AtomicU64,
+    /// Set while [`Self::stage_pending`] runs: one at a time.
+    staging: AtomicBool,
 }
 
 /// Everything computed from one state of the database.
@@ -48,7 +60,9 @@ impl Analysis {
         if !db.exists() {
             return Ok(Arc::default());
         }
-        let print = fingerprint(db).ok();
+        let print = fingerprint(db)
+            .ok()
+            .map(|p| format!("{p}#{}", self.stages_generation.load(Ordering::SeqCst)));
         if let (Some(p), Some((last_print, a))) = (&print, &*self.last.lock().unwrap()) {
             if p == last_print {
                 return Ok(a.clone());
@@ -57,8 +71,9 @@ impl Analysis {
         let rows = Store::open_read_only(db)
             .and_then(|s| s.decoded_events())
             .map_err(|e| e.to_string())?;
+        let cache = self.stage_cache(db);
         let analyzed = Arc::new(Analyzed {
-            timeline: Arc::new(Timeline::build(&rows)),
+            timeline: Arc::new(Timeline::build_with(&rows, &cache)),
             events: Arc::new(EventLog::build(&rows, RECENT)),
             activity: Arc::new(Activity::build(&rows)),
         });
@@ -66,6 +81,59 @@ impl Analysis {
         // older schema) is rebuilt every time rather than served stale.
         *self.last.lock().unwrap() = print.map(|p| (p, analyzed.clone()));
         Ok(analyzed)
+    }
+
+    fn stage_cache(&self, db: &Path) -> StageCache {
+        self.stages
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| StageCache::load(db))
+            .clone()
+    }
+
+    /// Estimates the stages of every pending night (newest first), each
+    /// served as soon as it is done. Returns at once, with `Ok(0)`, when
+    /// another call is already at it. Blocking, and slow (about a second a
+    /// night): run it on its own thread.
+    pub fn stage_pending(&self, db: &Path) -> Result<usize, String> {
+        if self.staging.swap(true, Ordering::SeqCst) {
+            return Ok(0);
+        }
+        let result = self.stage_pending_now(db);
+        self.staging.store(false, Ordering::SeqCst);
+        result
+    }
+
+    /// Whether [`Self::stage_pending`] is running.
+    pub fn is_staging(&self) -> bool {
+        self.staging.load(Ordering::SeqCst)
+    }
+
+    fn stage_pending_now(&self, db: &Path) -> Result<usize, String> {
+        let timeline = self.timeline(db)?;
+        if timeline.pending.is_empty() {
+            return Ok(0);
+        }
+        let rows = Store::open_read_only(db)
+            .and_then(|s| s.decoded_events())
+            .map_err(|e| e.to_string())?;
+        let clock = ring_clock(&rows);
+        let keep: Vec<&str> = timeline.stage_keys.iter().map(String::as_str).collect();
+        let mut cache = self.stage_cache(db);
+        let done = staging::stage_pending(
+            db,
+            &rows,
+            &clock,
+            &timeline.pending,
+            &keep,
+            &mut cache,
+            &mut |c| {
+                *self.stages.lock().unwrap() = Some(c.clone());
+                self.stages_generation.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(done)
     }
 }
 
