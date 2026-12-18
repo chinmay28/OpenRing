@@ -3,18 +3,25 @@
 //! ```text
 //! <data>/openring.sqlite   oura-store's database (upstream schema, owner-only)
 //! <data>/ring.json        which ring: {"address": …, "name": …}
-//! <data>/ring.key         the 16-byte app-auth key, hex, owner-only
+//! <data>/ring.key         the 16-byte app-auth key, hex, owner-only (no seal)
+//! <data>/ring.key.sealed  the same key sealed ([`crate::seal`]), on the phone
 //! ```
 //!
-//! Phase 2 wraps the key with an Android Keystore key the shell holds; until
-//! then it is protected by the app's private storage and file mode, like the
-//! key files `oura pair` writes.
+//! On the phone the shell passes a [`Seal`] kept in the Android Keystore,
+//! and the key is stored sealed. An install from before sealing has a plain
+//! `ring.key`: [`DataDir::with_seal`] seals it in place, so the update needs
+//! nothing from the owner. On the desktop there is no seal and the key is a
+//! plain 0600 file, like the key files `oura pair` writes.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::seal::Seal;
+
+const SEALED_KEY: &str = "ring.key.sealed";
 
 /// Which ring to connect to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +63,7 @@ pub fn parse_key(text: &str) -> Result<[u8; 16], String> {
 #[derive(Clone, Debug)]
 pub struct DataDir {
     root: PathBuf,
+    seal: Option<Seal>,
 }
 
 impl DataDir {
@@ -64,7 +72,18 @@ impl DataDir {
         let root = root.into();
         fs::create_dir_all(&root)?;
         set_owner_only(&root, 0o700)?;
-        Ok(DataDir { root })
+        Ok(DataDir { root, seal: None })
+    }
+
+    /// Keep the key sealed with `seal` from now on, sealing a plain key left
+    /// by an earlier version (and removing the plain copy) right away.
+    pub fn with_seal(mut self, seal: Seal) -> io::Result<DataDir> {
+        self.seal = Some(seal);
+        if let Some(text) = read_opt(&self.key_path())? {
+            let key = parse_key(&String::from_utf8_lossy(&text)).map_err(io::Error::other)?;
+            self.save_key(&key)?;
+        }
+        Ok(self)
     }
 
     pub fn root(&self) -> &Path {
@@ -101,24 +120,55 @@ impl DataDir {
         )
     }
 
+    fn sealed_key_path(&self) -> PathBuf {
+        self.root.join(SEALED_KEY)
+    }
+
+    /// The ring's key. A sealed key this engine can't open (no seal, or
+    /// another one: the Keystore entry was lost) counts as none, so the owner
+    /// is asked to pair or import again rather than stuck with an error.
     pub fn key(&self) -> io::Result<Option<[u8; 16]>> {
-        match fs::read_to_string(self.key_path()) {
-            Ok(text) => parse_key(&text).map(Some).map_err(io::Error::other),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+        if let Some(text) = read_opt(&self.key_path())? {
+            return parse_key(&String::from_utf8_lossy(&text))
+                .map(Some)
+                .map_err(io::Error::other);
+        }
+        let Some(sealed) = read_opt(&self.sealed_key_path())? else {
+            return Ok(None);
+        };
+        let opened = self
+            .seal
+            .as_ref()
+            .and_then(|s| s.open(SEALED_KEY, &sealed))
+            .and_then(|k| <[u8; 16]>::try_from(k).ok());
+        if opened.is_none() {
+            tracing::warn!("the ring's key is sealed with a key this engine doesn't have");
+        }
+        Ok(opened)
+    }
+
+    /// Store the key: sealed when there is a seal, else plain. Either way the
+    /// other form is removed, so there is only ever one.
+    pub fn save_key(&self, key: &[u8; 16]) -> io::Result<()> {
+        match &self.seal {
+            Some(seal) => {
+                write_atomic(&self.sealed_key_path(), &seal.seal(SEALED_KEY, key), 0o600)?;
+                remove(&self.key_path())
+            }
+            None => {
+                write_atomic(
+                    &self.key_path(),
+                    format!("{}\n", hex::encode(key)).as_bytes(),
+                    0o600,
+                )?;
+                remove(&self.sealed_key_path())
+            }
         }
     }
 
-    pub fn save_key(&self, key: &[u8; 16]) -> io::Result<()> {
-        write_atomic(
-            &self.key_path(),
-            format!("{}\n", hex::encode(key)).as_bytes(),
-            0o600,
-        )
-    }
-
     pub fn delete_key(&self) -> io::Result<()> {
-        remove(&self.key_path())
+        remove(&self.key_path())?;
+        remove(&self.sealed_key_path())
     }
 
     /// A JSON file of the data directory (`name` is a plain file name), or
@@ -144,6 +194,14 @@ impl DataDir {
 
     pub fn remove_json(&self, name: &str) -> io::Result<()> {
         remove(&self.root.join(name))
+    }
+}
+
+fn read_opt(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -209,6 +267,52 @@ mod tests {
         assert_eq!(data.key().unwrap(), None);
     }
 
+    #[test]
+    fn a_plain_key_from_an_earlier_version_is_sealed_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [7u8; 16];
+        DataDir::open(dir.path()).unwrap().save_key(&key).unwrap();
+
+        let data = DataDir::open(dir.path())
+            .unwrap()
+            .with_seal(Seal::new([3; 32]))
+            .unwrap();
+        assert!(!data.key_path().exists(), "the plain copy is gone");
+        let sealed = fs::read(data.sealed_key_path()).unwrap();
+        assert!(!sealed.windows(16).any(|w| w == key), "not in the clear");
+        assert_eq!(data.key().unwrap(), Some(key));
+
+        // The next launch, with the same seal: nothing to migrate, same key.
+        let again = DataDir::open(dir.path())
+            .unwrap()
+            .with_seal(Seal::new([3; 32]))
+            .unwrap();
+        assert_eq!(again.key().unwrap(), Some(key));
+        again.save_key(&[8; 16]).unwrap();
+        assert_eq!(again.key().unwrap(), Some([8; 16]));
+        again.delete_key().unwrap();
+        assert_eq!(again.key().unwrap(), None);
+    }
+
+    #[test]
+    fn a_key_sealed_with_a_lost_seal_reads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealed = DataDir::open(dir.path())
+            .unwrap()
+            .with_seal(Seal::new([3; 32]))
+            .unwrap();
+        sealed.save_key(&[7; 16]).unwrap();
+        let other = DataDir::open(dir.path())
+            .unwrap()
+            .with_seal(Seal::new([4; 32]))
+            .unwrap();
+        assert_eq!(other.key().unwrap(), None, "pair again, not an error");
+        assert_eq!(DataDir::open(dir.path()).unwrap().key().unwrap(), None);
+        // Saving anew replaces it.
+        other.save_key(&[9; 16]).unwrap();
+        assert_eq!(other.key().unwrap(), Some([9; 16]));
+    }
+
     #[cfg(unix)]
     #[test]
     fn secrets_are_owner_only() {
@@ -218,6 +322,8 @@ mod tests {
         data.save_key(&[1; 16]).unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&data.key_path()), 0o600);
+        let data = data.with_seal(Seal::new([2; 32])).unwrap();
+        assert_eq!(mode(&data.sealed_key_path()), 0o600);
         assert_eq!(mode(data.root()), 0o700);
     }
 

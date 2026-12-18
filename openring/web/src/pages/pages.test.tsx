@@ -8,6 +8,7 @@ import { lastDays, meanOf } from './trends.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
 import { fields, when } from './events.tsx';
+import { size } from './data.tsx';
 import { pushText } from './homeapi.tsx';
 
 function show(api: FakeApi, path = '/') {
@@ -188,6 +189,38 @@ describe('Events', () => {
   });
 });
 
+describe('Your data', () => {
+  it('sizes a file', () => {
+    expect(size(512)).toBe('512 B');
+    expect(size(73728)).toBe('73.7 kB');
+    expect(size(2_100_000)).toBe('2.1 MB');
+  });
+
+  it('exports through the share sheet in the app', async () => {
+    const shared: string[] = [];
+    (globalThis as Record<string, unknown>).OpenRingNative = {
+      openSetup() {}, flashBadge() {}, shareExport: (n: string) => shared.push(n),
+    };
+    try {
+      const api = new FakeApi();
+      show(api, '/settings');
+      await userEvent.click(await screen.findByRole('button', { name: 'Export the database' }));
+      expect(await screen.findByText('openring-2026-12-18.sqlite (73.7 kB) shared.')).toBeInTheDocument();
+      expect(shared).toEqual(['openring-2026-12-18.sqlite']);
+    } finally {
+      delete (globalThis as Record<string, unknown>).OpenRingNative;
+    }
+  });
+
+  it('says when there is nothing to export', async () => {
+    const api = new FakeApi();
+    api.exported = null;
+    show(api, '/settings');
+    await userEvent.click(await screen.findByRole('button', { name: 'Export the database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('sync the ring first');
+  });
+});
+
 describe('the Android shell', () => {
   it('offers setup and the badge only inside the app', async () => {
     const calls: string[] = [];
@@ -218,7 +251,7 @@ describe('Settings', () => {
     expect(await screen.findByText('ef5d6c3')).toBeInTheDocument();
     expect(screen.getByText('v0.0.0')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('older than this page expects');
-    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/chinmay28/oura');
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/chinmay28/OpenRing');
   });
 });
 

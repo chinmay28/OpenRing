@@ -15,11 +15,13 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import io.github.chinmay28.openring.core.SyncRunner
+import io.github.chinmay28.openring.core.SyncSchedule
 import java.util.concurrent.TimeUnit
 
 /**
- * The background sync: every few hours, start the engine if it isn't
- * running, let the relay attach, and run one sync to the end. The drain
+ * The background sync, on [SyncSchedule]'s plans (every few hours, and hourly
+ * on the charger): start the engine if it isn't running, let the relay
+ * attach, and run one sync to the end (or join the one already running). The drain
  * resumes at the stored cursor, so a sync the system kills loses nothing;
  * the next run picks it up.
  */
@@ -68,7 +70,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
         private const val TAG = "OpenRing"
         private const val CHANNEL = "sync"
         private const val NOTIFICATION_ID = 1
-        private const val WORK = "ring-sync"
         private const val SYNC_TIMEOUT_MS = 8 * 60_000L
 
         fun createChannel(context: Context) {
@@ -76,12 +77,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
 
-        /** Every 3 hours, while the battery isn't low. Idempotent. */
+        /** Every plan of [SyncSchedule]: idempotent, and KEEPs what is already scheduled. */
         fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(3, TimeUnit.HOURS)
-                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
-                .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+            val work = WorkManager.getInstance(context)
+            for (plan in SyncSchedule.plans) {
+                val constraints = Constraints.Builder()
+                    .setRequiresCharging(plan.whileCharging)
+                    .setRequiresBatteryNotLow(plan.batteryNotLow)
+                    .build()
+                val request = PeriodicWorkRequestBuilder<SyncWorker>(plan.everyMinutes, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build()
+                work.enqueueUniquePeriodicWork(plan.name, ExistingPeriodicWorkPolicy.KEEP, request)
+            }
         }
     }
 }

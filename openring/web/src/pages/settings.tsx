@@ -1,9 +1,10 @@
 import { API_LEVEL } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
+import { DataCard } from './data.tsx';
 import { HomeApiCard } from './homeapi.tsx';
 
 /** Where the source is: AGPL §13 asks a network service to offer it. */
-export const SOURCE_URL = 'https://github.com/chinmay28/oura';
+export const SOURCE_URL = 'https://github.com/chinmay28/OpenRing';
 export const UPSTREAM_URL = 'https://github.com/Th0rgal/open_oura';
 
 export function SettingsPage() {
@@ -36,13 +37,7 @@ export function SettingsPage() {
         </p>
         <p className="sub"><a href={SOURCE_URL}>Source code</a></p>
       </div>
-      <div className="card">
-        <h2><span>Your data</span></h2>
-        <p className="sub">
-          Everything the ring records stays on this device, in the engine's database.
-          Nothing is sent anywhere, unless you set up a HomeAPI copy above.
-        </p>
-      </div>
+      <DataCard />
     </Page>
   );
 }

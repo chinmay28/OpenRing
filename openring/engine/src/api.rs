@@ -13,6 +13,8 @@
 //! | `GET /api/nights` | every dated night's summary, oldest first, and what data exists |
 //! | `GET /api/nights/{id}` | one night with its stages and series: 404 if unknown |
 //! | `GET /api/events` | the ring's events: the total, counts by kind, the newest 100 (newest first), each dated when the clock can |
+//! | `POST /api/data/export` | copy the database for the owner: 200 `{name, bytes}`, 404 before the first sync |
+//! | `GET /api/data/export/{name}` | that copy, as a download: 404 unless it is the current export |
 //! | `GET /api/live/hr` | Server-Sent Events: `status`, then `beat`s; the stream stops when the last listener leaves |
 //! | `GET /api/homeapi` | the HomeAPI copy: settings (password redacted) and the last push |
 //! | `PUT /api/homeapi` | copy to a HomeAPI (`url`, `category`, `every_minutes`, `backup_key`): 200 with its version, 400 if invalid, 502 if it doesn't answer as a HomeAPI |
@@ -32,7 +34,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, Request, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -67,6 +69,8 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/nights", get(nights))
         .route("/api/nights/{id}", get(night))
         .route("/api/events", get(events))
+        .route("/api/data/export", post(export))
+        .route("/api/data/export/{name}", get(export_file))
         .route("/api/live/hr", get(live_hr))
         .route(
             "/api/homeapi",
@@ -167,6 +171,38 @@ async fn events(State(s): State<AppState>) -> Response {
     match s.engine.events().await {
         Ok(log) => Json(&*log).into_response(),
         Err(e) => internal(e),
+    }
+}
+
+async fn export(State(s): State<AppState>) -> Response {
+    match s.engine.export_database().await {
+        Ok(Some(e)) => Json(e).into_response(),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            "nothing to export yet: sync the ring first",
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+async fn export_file(State(s): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(path) = s.engine.export_file(&name) else {
+        return error(StatusCode::NOT_FOUND, "no such export");
+    };
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "application/vnd.sqlite3".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{name}\""),
+                ),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "no such export"),
     }
 }
 

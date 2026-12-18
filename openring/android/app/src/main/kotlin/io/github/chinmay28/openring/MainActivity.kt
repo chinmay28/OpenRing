@@ -14,10 +14,13 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.FileProvider
 import io.github.chinmay28.openring.core.Endpoint
 import io.github.chinmay28.openring.core.EngineClient
+import io.github.chinmay28.openring.core.Exports
 import io.github.chinmay28.openring.core.Pages
 
 /**
@@ -165,6 +168,20 @@ class MainActivity : ComponentActivity() {
         /** The developer badge, full screen, as on the first screen. */
         @JavascriptInterface
         fun flashBadge() = onPage { DevBadge.flash(this@MainActivity) }
+
+        /** Hand an export of the database to the share sheet. Only an export. */
+        @JavascriptInterface
+        fun shareExport(name: String) = onPage {
+            if (!Exports.isName(name)) return@onPage
+            val file = File(File(File(filesDir, EngineHost.ENGINE_DIR), Exports.DIR), name)
+            if (!file.isFile) return@onPage
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType(Exports.MIME)
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, getString(R.string.share_export)))
+        }
 
     }
 

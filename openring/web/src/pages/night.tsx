@@ -82,6 +82,11 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
       )}
+      <p className="note">
+        Sleep and readiness scores aren't shown yet: open_oura computes them only in its research
+        tools, calibrated to each person's Oura export. They will appear here once its Rust
+        crates port them.
+      </p>
     </>
   );
 }

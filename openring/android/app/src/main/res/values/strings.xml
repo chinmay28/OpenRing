@@ -40,4 +40,5 @@
     <string name="dev_badge">Show the developer badge</string>
     <string name="dev_badge_full">Built by CM Hegday — 0x434d</string>
     <string name="dev_handle">github.com/chinmay28</string>
+    <string name="share_export">Share the database</string>
 </resources>

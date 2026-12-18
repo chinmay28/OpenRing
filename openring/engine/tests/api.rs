@@ -202,6 +202,14 @@ async fn nights_list_and_detail() {
             json!({ "total": 0, "kinds": [], "recent": [] })
         )
     );
+    let (status, body) = call(&app, As::Page, Method::POST, "/api/data/export", None).await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "error": "nothing to export yet: sync the ring first" })
+        )
+    );
     for path in ["/api/nights/1764630000", "/api/nights/yesterday"] {
         let (status, body) = call(&app, As::Page, Method::GET, path, None).await;
         assert_eq!(
@@ -523,6 +531,37 @@ async fn a_sync_through_the_api_fills_in_the_ring() {
     );
     assert_eq!(ring["link"]["kind"], "relay");
     assert_eq!(ring["link"]["shell"], true);
+
+    // A copy of the database to take away, served only under its own name.
+    let (status, export) = call(&app, As::Page, Method::POST, "/api/data/export", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let name = export["name"].as_str().unwrap().to_string();
+    assert!(
+        name.starts_with("openring-") && name.ends_with(".sqlite"),
+        "{name}"
+    );
+    let req = Request::get(format!("/api/data/export/{name}"))
+        .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, body) = raw(&app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        format!("attachment; filename=\"{name}\"").as_str()
+    );
+    assert!(body.starts_with("SQLite format 3"));
+    assert_eq!(
+        headers[header::CONTENT_LENGTH].to_str().unwrap(),
+        export["bytes"].to_string()
+    );
+    for path in [
+        "/api/data/export/openring.sqlite",
+        "/api/data/export/ring.key",
+    ] {
+        let (status, _) = call(&app, As::Page, Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
 
     // The events behind that total, for the page that lists them.
     let (status, log) = call(&app, As::Page, Method::GET, "/api/events", None).await;

@@ -96,6 +96,9 @@ export interface EventLog {
   recent: EventEntry[];
 }
 
+/** `POST /api/data/export`. */
+export interface Export { name: string; bytes: number }
+
 export interface Health { version: string; upstream_rev: string; api_level: number }
 
 export type JobState = 'idle' | 'running' | 'succeeded' | 'failed';
@@ -178,6 +181,7 @@ export interface Api {
   nights(): Promise<NightList>;
   night(id: number): Promise<Night>;
   events(): Promise<EventLog>;
+  exportData(): Promise<Export>;
   homeapi(): Promise<HomeApiStatus>;
   setHomeapi(config: HomeApiConfig): Promise<{ version: string }>;
   clearHomeapi(): Promise<void>;
@@ -217,6 +221,7 @@ export function httpApi(
     nights: () => call('GET', '/api/nights'),
     night: (id) => call('GET', `/api/nights/${id}`),
     events: () => call('GET', '/api/events'),
+    exportData: () => call('POST', '/api/data/export'),
     homeapi: () => call('GET', '/api/homeapi'),
     setHomeapi: (config) => call('PUT', '/api/homeapi', config),
     clearHomeapi: () => call('DELETE', '/api/homeapi'),

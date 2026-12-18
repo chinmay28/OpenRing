@@ -26,9 +26,13 @@ data class EngineCommand(
         }
     }
 
-    /** The secret travels in the environment, never on the command line. */
-    fun environment(secret: String): Map<String, String> = buildMap {
+    /**
+     * The secret, and the [Seal] for the ring's key when there is one, travel
+     * in the environment, never on the command line.
+     */
+    fun environment(secret: String, seal: String? = null): Map<String, String> = buildMap {
         put(SECRET_ENV, secret)
+        seal?.let { put(SEAL_ENV, it) }
         tmpDir?.let {
             put("TMPDIR", it)
             put("SQLITE_TMPDIR", it)
@@ -37,6 +41,7 @@ data class EngineCommand(
 
     companion object {
         const val SECRET_ENV = "OPENRING_ENGINE_SECRET"
+        const val SEAL_ENV = "OPENRING_ENGINE_SEAL"
         const val BINARY_NAME = "libopenring_engine.so"
     }
 }

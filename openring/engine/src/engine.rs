@@ -178,6 +178,52 @@ impl Engine {
             .map_err(|e| format!("analysis thread: {e}"))?
     }
 
+    /// Copy the database for the owner to take away (`None` before the first
+    /// sync). Replaces the previous export.
+    pub async fn export_database(&self) -> Result<Option<crate::export::Export>, String> {
+        let inner = self.inner.clone();
+        blocking_io(move || {
+            crate::export::write(
+                &inner.data.db_path(),
+                &inner.data.root().join(crate::export::DIR),
+                crate::sync::unix_now() as i64,
+            )
+        })
+        .await
+    }
+
+    /// The export called `name`, if it is one and still there.
+    pub fn export_file(&self, name: &str) -> Option<std::path::PathBuf> {
+        crate::export::find(&self.inner.data.root().join(crate::export::DIR), name)
+    }
+
+    /// What runs beside the API for the engine's life: the decoder upgrade,
+    /// once, then the HomeAPI schedule. Both binaries call this.
+    pub fn spawn_background(&self) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            match engine.upgrade_decodes().await {
+                Ok(true) => tracing::info!("stored events re-decoded with this build's decoders"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("re-decoding stored events: {e}"),
+            }
+        });
+        self.spawn_homeapi_loop();
+    }
+
+    /// Bring stored events up to this build's decoders, if an update brought
+    /// newer ones (oura-store's own resumable migration, which otherwise runs
+    /// only when a sync opens the database). Holds the ring meanwhile, so no
+    /// sync writes alongside. True when it migrated anything.
+    pub async fn upgrade_decodes(&self) -> Result<bool, String> {
+        let inner = self.inner.clone();
+        let _busy = self.inner.ring_busy.lock().await;
+        blocking_io(move || {
+            Store::migrate_if_writable(inner.data.db_path()).map_err(std::io::Error::other)
+        })
+        .await
+    }
+
     /// Watch the ring's live heart rate: joins the running stream, or starts
     /// one. The stream ends when every subscription is dropped.
     pub fn live_hr(&self) -> Subscription {
@@ -406,6 +452,16 @@ async fn live_once(inner: Arc<Inner>, session: Session) {
     client.transport().close().await;
 }
 
+/// Run file work on a blocking thread.
+async fn blocking_io<T: Send + 'static>(
+    f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("engine thread: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
 /// The HomeAPI settings and the push's memory, in the data directory.
 const HOMEAPI_CONFIG: &str = "homeapi.json";
 const HOMEAPI_STATE: &str = "homeapi-state.json";
@@ -614,6 +670,25 @@ mod tests {
         data.write_json(HOMEAPI_STATE, &pushed).unwrap();
         assert!(!homeapi_due(&data, 1_000 + 3_599));
         assert!(homeapi_due(&data, 1_000 + 3_600));
+    }
+
+    #[tokio::test]
+    async fn an_update_with_newer_decoders_re_decodes_what_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _relay) = engine(dir.path());
+        assert_eq!(e.upgrade_decodes().await, Ok(false), "no database yet");
+        drop(Store::open(e.data().db_path()).unwrap());
+        assert_eq!(e.upgrade_decodes().await, Ok(false), "already current");
+        // As an older build left it.
+        rusqlite::Connection::open(e.data().db_path())
+            .unwrap()
+            .execute(
+                "UPDATE store_meta SET value = '0' WHERE key = 'decoder_version'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(e.upgrade_decodes().await, Ok(true));
+        assert_eq!(e.upgrade_decodes().await, Ok(false));
     }
 
     #[tokio::test]
