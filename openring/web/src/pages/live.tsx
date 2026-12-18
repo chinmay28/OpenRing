@@ -44,7 +44,7 @@ export function LivePage() {
   return (
     <Page title="Live">
       <div className="live">
-        <div className="n" aria-label="Current heart rate">{last ? last.bpm : '—'}</div>
+        <div className={last ? 'n' : 'n none'} aria-label="Current heart rate">{last ? last.bpm : '—'}</div>
         <div className="u">bpm</div>
       </div>
       <div className="card">

@@ -7,6 +7,7 @@ import { FakeApi, T0, night, summary, syncIdle } from '../test/fake.ts';
 import { lastDays, meanOf } from './trends.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
+import { fields, when } from './events.tsx';
 import { pushText } from './homeapi.tsx';
 
 function show(api: FakeApi, path = '/') {
@@ -155,6 +156,35 @@ describe('Ring', () => {
     show(api, '/ring');
     expect(await screen.findByRole('button', { name: 'Sync now' })).toBeDisabled();
     expect(screen.getByText(/pair it in the app/)).toBeInTheDocument();
+  });
+});
+
+describe('Events', () => {
+  it('summarises an event in one line', () => {
+    expect(fields({ temp_c: 34.734, ibi: [800, 810], flags: { a: 1 }, ok: true })).toBe('temp_c 34.73 · ibi [2] · flags {…} · ok true');
+    expect(fields({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 })).toBe('a 1 · b 2 · c 3 · d 4 · +2');
+    expect(fields(null)).toBe('');
+    expect(when(null)).toBe('undated');
+  });
+
+  it('is reached from the ring and lists kinds and the newest', async () => {
+    const api = new FakeApi();
+    api.log = {
+      total: 3,
+      kinds: [{ tag: 0x46, name: 'temp_event', count: 2, latest_unix: null }, { tag: 0x60, name: 'ibi_event', count: 1, latest_unix: null }],
+      recent: [{ tag: 0x60, name: 'ibi_event', unix: null, data: { ibi: [800] } }],
+    };
+    show(api, '/ring');
+    await userEvent.click(await screen.findByRole('link', { name: '2 ›' }));
+    expect(await screen.findByText('By kind')).toBeInTheDocument();
+    expect(screen.getByText('temp_event')).toBeInTheDocument();
+    expect(screen.getAllByText('ibi_event')).toHaveLength(2);
+    expect(screen.getByText('ibi [1]')).toBeInTheDocument();
+  });
+
+  it('says how to get some', async () => {
+    show(new FakeApi(), '/ring/events');
+    expect(await screen.findByText(/sync the ring/)).toBeInTheDocument();
   });
 });
 

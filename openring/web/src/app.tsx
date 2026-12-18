@@ -6,6 +6,7 @@ import { NightPage } from './pages/night.tsx';
 import { TrendsPage } from './pages/trends.tsx';
 import { LivePage } from './pages/live.tsx';
 import { RingPage } from './pages/ring.tsx';
+import { EventsPage } from './pages/events.tsx';
 import { SettingsPage } from './pages/settings.tsx';
 
 const ApiContext = createContext<Api | null>(null);
@@ -100,6 +101,7 @@ export function App(props: { api: Api }) {
           <Route path="/trends" element={<TrendsPage />} />
           <Route path="/live" element={<LivePage />} />
           <Route path="/ring" element={<RingPage />} />
+          <Route path="/ring/events" element={<EventsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Page title="Not found"><p className="sub">Nothing here.</p></Page>} />
         </Routes>

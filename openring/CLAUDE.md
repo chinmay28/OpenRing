@@ -75,8 +75,9 @@ place they are composed (both binaries build exactly that).
 | `launcher` | flags, `OPENRING_ENGINE_SECRET`, the `OPENRING_ENGINE_READY {…}` line, exit on stdin EOF |
 | `clock` | the ring's clock: ring-time deciseconds to unix time, from upstream's `epoch_time.py`; rows in capture order |
 | `nights` | `Timeline::build(rows)`: nights (summary, stages, series), undated nights, what is available |
-| `analysis` | the timeline, cached until oura-store's tables change |
-| `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync |
+| `events` | `EventLog::build(rows, keep)`: counts by kind and the newest events, dated; the phone's clock anchors left out |
+| `analysis` | the timeline and the event log, cached until oura-store's tables change |
+| `live` | `LiveHub`: one live heart-rate stream shared by every listener; stops when none is left, at the cap, or for a sync. One run of upstream's `live_heart_rate`, stopped from outside: never in short pieces, which reset the sensor before it finds a pulse |
 | `web` | the embedded `web/dist`, SPA fallback; unknown `/api`/`/_` paths stay JSON 404s |
 | `homeapi` | the copy to HomeAPI: config, entries, change-only `push`, `restore`; `Remote` is the HTTP seam |
 | `fake` | a scripted ring behind a scripted shell, built from oura-link's captured packets |

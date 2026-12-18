@@ -3,9 +3,14 @@
 //! The first listener starts one stream from the ring; later ones join it;
 //! the stream stops soon after the last one leaves, or at a cap, because a
 //! connection left open costs the ring's battery. [`LiveHub`] is only that
-//! bookkeeping, with no ring in it: [`stream`] is what talks to the ring, in
-//! segments of upstream's `live_heart_rate`, so between two segments the ring
-//! is back in its normal mode and stopping never skips upstream's restore.
+//! bookkeeping, with no ring in it: [`stream`] is what talks to the ring.
+//!
+//! [`stream`] runs upstream's `live_heart_rate` once, for the whole session,
+//! and stops it from outside. It must not be run in short pieces: each piece
+//! ends by putting the heart-rate sensor back in its automatic mode, and a
+//! real sensor needs longer than a short piece to find a pulse again, so the
+//! page would wait for beats forever (it did, on a Ring 4). Stopping drops
+//! upstream's future, so [`stream`] then sends upstream's restore itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,6 +19,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use oura_link::client::HeartRateSample;
 use oura_link::transport::Transport;
 use oura_link::OuraClient;
+use oura_protocol::protocol::{
+    self, feature, feature_mode, req_set_feature_mode, req_set_feature_subscription,
+};
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -51,17 +59,19 @@ pub enum LiveEvent {
     Beat(Beat),
 }
 
-/// How long one segment runs, and how long a stream may run in all.
+/// How often a stream looks whether to stop, and how long it may run in all.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    pub segment: Duration,
+    /// How often to look whether anyone still watches and no sync wants the ring.
+    pub check: Duration,
+    /// The longest a stream runs.
     pub cap: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
         Limits {
-            segment: Duration::from_secs(10),
+            check: Duration::from_millis(500),
             cap: Duration::from_secs(10 * 60),
         }
     }
@@ -160,8 +170,8 @@ impl Drop for Session {
     }
 }
 
-/// Stream from an authenticated client in segments while `keep_going` and
-/// someone listens, up to the cap. Reports `Streaming`, then `Ended` or
+/// Stream from an authenticated client, as one run of upstream's
+/// `live_heart_rate`, while `keep_going` and someone listens, up to the cap. Reports `Streaming`, then `Ended` or
 /// `Failed`; the caller closes the connection.
 pub async fn stream<T: Transport>(
     client: &OuraClient<T>,
@@ -170,25 +180,40 @@ pub async fn stream<T: Transport>(
     keep_going: impl Fn() -> bool,
 ) {
     session.status(LiveState::Streaming, None);
-    let started = tokio::time::Instant::now();
-    while session.wanted() && keep_going() && started.elapsed() < limits.cap {
-        let segment = limits.segment.min(limits.cap - started.elapsed());
-        if let Err(e) = client
-            .live_heart_rate(segment, false, |s| session.beat(s))
-            .await
-        {
-            session.status(LiveState::Failed, Some(e.to_string()));
-            return;
+    let run = client.live_heart_rate(limits.cap, false, |s| session.beat(s));
+    let stop = async {
+        while session.wanted() && keep_going() {
+            tokio::time::sleep(limits.check).await;
         }
-    }
-    let why = if !session.wanted() {
-        "nobody is watching"
-    } else if !keep_going() {
-        "a sync needs the ring"
-    } else {
-        "the stream reached its time limit"
+    };
+    let why = tokio::select! {
+        r = run => match r {
+            Ok(()) => "the stream reached its time limit",
+            Err(e) => return session.status(LiveState::Failed, Some(e.to_string())),
+        },
+        () = stop => {
+            restore(client.transport()).await;
+            if session.wanted() { "a sync needs the ring" } else { "nobody is watching" }
+        }
     };
     session.status(LiveState::Ended, Some(why.into()));
+}
+
+/// What upstream's `live_heart_rate` sends on its way out, for a stream
+/// stopped from outside: the sensor back to automatic, no live subscription.
+async fn restore<T: Transport>(t: &T) {
+    let _ = t
+        .write(&req_set_feature_mode(
+            feature::DAYTIME_HR,
+            feature_mode::AUTOMATIC,
+        ))
+        .await;
+    let _ = t
+        .write(&req_set_feature_subscription(
+            feature::DAYTIME_HR,
+            protocol::subscription_mode::OFF,
+        ))
+        .await;
 }
 
 #[cfg(test)]
@@ -232,7 +257,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn streams_in_segments_and_stops_when_nobody_listens() {
+    async fn streams_without_resetting_the_sensor_and_stops_when_nobody_listens() {
         let relay = Relay::default();
         let script = Script::new();
         live_ring(&script);
@@ -245,36 +270,42 @@ pub(crate) mod tests {
         let mut sub = hub.join(|s| session = Some(s));
         let session = session.unwrap();
         let limits = Limits {
-            segment: Duration::from_millis(60),
+            check: Duration::from_millis(20),
             cap: Duration::from_secs(5),
         };
         let run = async {
             stream(&client, &session, limits, || true).await;
         };
         let watch = async {
-            let mut beats = 0;
             loop {
                 match sub.events.recv().await.unwrap() {
                     LiveEvent::Beat(b) => {
                         assert_eq!((b.bpm, b.ibi_ms), (81, 733));
-                        beats += 1;
-                        if beats == 2 {
-                            break;
-                        }
+                        break;
                     }
                     LiveEvent::Status(s) => assert_eq!(s.state, LiveState::Streaming),
                 }
             }
+            // Keep watching for many checks: the stream must not restart.
+            tokio::time::sleep(Duration::from_millis(300)).await;
             drop(sub);
         };
         tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(run, watch) })
             .await
             .expect("stops once the listener leaves");
-        assert_eq!(hub.status().state, LiveState::Ended);
-        // Two segments at least, each restoring the ring's mode at its end.
+        assert_eq!(
+            hub.status(),
+            LiveStatus {
+                state: LiveState::Ended,
+                message: Some("nobody is watching".into())
+            }
+        );
+        // The sensor goes live once and back to automatic once, at the end: a
+        // real one needs time to find a pulse, so it is never reset meanwhile.
         let w = script.writes();
-        let restores = w.iter().filter(|x| *x == "2f03260200").count();
-        assert!(restores >= 2, "{w:?}");
+        let count = |x: &str| w.iter().filter(|y| *y == x).count();
+        assert_eq!(count("2f03220203"), 1, "{w:?}");
+        assert_eq!(count("2f03220201"), 1, "{w:?}");
         assert_eq!(w.last().map(String::as_str), Some("2f03260200"));
     }
 

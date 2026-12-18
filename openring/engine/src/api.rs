@@ -12,6 +12,7 @@
 //! | `GET /api/ring/sync` | the sync job's status |
 //! | `GET /api/nights` | every dated night's summary, oldest first, and what data exists |
 //! | `GET /api/nights/{id}` | one night with its stages and series: 404 if unknown |
+//! | `GET /api/events` | the ring's events: the total, counts by kind, the newest 100 (newest first), each dated when the clock can |
 //! | `GET /api/live/hr` | Server-Sent Events: `status`, then `beat`s; the stream stops when the last listener leaves |
 //! | `GET /api/homeapi` | the HomeAPI copy: settings (password redacted) and the last push |
 //! | `PUT /api/homeapi` | copy to a HomeAPI (`url`, `category`, `every_minutes`, `backup_key`): 200 with its version, 400 if invalid, 502 if it doesn't answer as a HomeAPI |
@@ -65,6 +66,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/ring/sync", get(sync_status).post(start_sync))
         .route("/api/nights", get(nights))
         .route("/api/nights/{id}", get(night))
+        .route("/api/events", get(events))
         .route("/api/live/hr", get(live_hr))
         .route(
             "/api/homeapi",
@@ -157,6 +159,13 @@ async fn nights(State(s): State<AppState>) -> Response {
             available: &t.available,
         })
         .into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn events(State(s): State<AppState>) -> Response {
+    match s.engine.events().await {
+        Ok(log) => Json(&*log).into_response(),
         Err(e) => internal(e),
     }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { RingSummary, SyncStatus } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { ago } from '../format.ts';
@@ -85,7 +86,10 @@ function Device(props: { ring: RingSummary }) {
       <Row label="Address" value={r.address ?? '—'} />
       <Row label="Serial" value={d?.serial ?? '—'} />
       <Row label="Firmware" value={d?.firmware ?? '—'} />
-      <Row label="Events stored" value={`${r.events.total}`} />
+      <div className="row">
+        <span>Events stored</span>
+        <Link to="/ring/events">{r.events.total} ›</Link>
+      </div>
       <Row label="Connection" value={link} />
     </div>
   );

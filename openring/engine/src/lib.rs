@@ -10,7 +10,7 @@
 //! - [`pair`]: install a key on a factory-reset ring
 //! - [`sync`]: one drain into `oura-store`; [`jobs`]: one at a time, with status
 //! - [`data`]: the data directory (database, ring, key)
-//! - [`clock`], [`nights`], [`analysis`]: the ring's events as dated nights
+//! - [`clock`], [`nights`], [`events`], [`analysis`]: the ring's events as dated nights and a log
 //! - [`live`]: live heart rate, one stream shared by every listener
 //! - [`engine`]: all of it composed; [`api`] and [`gate`]: HTTP over it; [`web`]: the client
 //! - [`launcher`]: the contract with the process that starts the engine
@@ -20,6 +20,7 @@ pub mod api;
 pub mod clock;
 pub mod data;
 pub mod engine;
+pub mod events;
 pub mod fake;
 pub mod gate;
 pub mod homeapi;
