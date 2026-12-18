@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app's screens are the web client, served by the engine. The panel
+<!-- The app's screens are the web client, served by the engine
+     (or, on a server, by the server). The panel
      over it is only for while the engine starts, or when it cannot. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -40,6 +41,16 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:text="@string/retry"
+            android:visibility="gone" />
+
+        <!-- On a server that can't be reached: the way back, natively. -->
+        <Button
+            android:id="@+id/use_phone"
+            style="@style/OpenRing.Button.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/use_phone"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

@@ -243,6 +243,62 @@ describe('the Android shell', () => {
   });
 });
 
+describe('Runs on (phone or server)', () => {
+  const withShell = async (shell: Record<string, unknown>, body: () => Promise<void>) => {
+    (globalThis as Record<string, unknown>).OpenRingNative = { openSetup() {}, flashBadge() {}, ...shell };
+    try {
+      await body();
+    } finally {
+      delete (globalThis as Record<string, unknown>).OpenRingNative;
+    }
+  };
+
+  it('is absent in a browser and in an app that cannot switch', async () => {
+    show(new FakeApi(), '/settings');
+    await screen.findByRole('button', { name: 'Export the database' });
+    expect(screen.queryByRole('heading', { name: 'Runs on' })).toBeNull();
+    cleanupNative();
+    await withShell({}, async () => {
+      show(new FakeApi(), '/settings');
+      await screen.findByRole('button', { name: 'Export the database' });
+      expect(screen.queryByRole('heading', { name: 'Runs on' })).toBeNull();
+    });
+  });
+
+  it('switches from the phone to a server in one tap', async () => {
+    const calls: string[] = [];
+    await withShell({ appMode: () => 'phone', switchMode: () => calls.push('switch') }, async () => {
+      show(new FakeApi(), '/settings');
+      expect(await screen.findByText('This phone')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Use a server' }));
+      expect(calls).toEqual(['switch']);
+    });
+  });
+
+  it('on a server: back to the phone, no ring setup, exports downloaded', async () => {
+    const calls: string[] = [];
+    await withShell({
+      appMode: () => 'server',
+      switchMode: () => calls.push('switch'),
+      shareExport: () => calls.push('share'),
+    }, async () => {
+      show(new FakeApi(), '/settings');
+      expect(await screen.findByText('A server')).toBeInTheDocument();
+      // jsdom can't follow the download link; it only has to be the route taken.
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => { calls.push('download'); });
+      await userEvent.click(screen.getByRole('button', { name: 'Export the database' }));
+      expect(await screen.findByText('openring-2026-12-18.sqlite (73.7 kB) downloaded.')).toBeInTheDocument();
+      click.mockRestore();
+      await userEvent.click(screen.getByRole('button', { name: 'Use this phone' }));
+      expect(calls).toEqual(['download', 'switch']);
+      cleanupNative();
+      show(new FakeApi(), '/ring');
+      await screen.findByText('RNGTEST1');
+      expect(screen.queryByRole('button', { name: 'Set up the ring again' })).toBeNull();
+    });
+  });
+});
+
 describe('Settings', () => {
   it('names the build and warns about an older engine', async () => {
     const api = new FakeApi();

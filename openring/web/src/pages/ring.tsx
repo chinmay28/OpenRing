@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import type { RingSummary, SyncStatus } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { ago } from '../format.ts';
-import { native } from '../native.ts';
+import { phoneShell } from '../native.ts';
 
 /** What a sync is doing, in words. */
 export function syncText(s: SyncStatus, now?: number): string {
@@ -60,8 +60,8 @@ export function RingPage() {
         {r.configured && !r.has_key && <p className="note">The ring has no key yet: pair it in the app.</p>}
       </div>
       <Device ring={r} />
-      {native() && (
-        <button className="btn ghost" onClick={() => native()?.openSetup()}>Set up the ring again</button>
+      {phoneShell() && (
+        <button className="btn ghost" onClick={() => phoneShell()?.openSetup()}>Set up the ring again</button>
       )}
     </Page>
   );

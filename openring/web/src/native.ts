@@ -14,8 +14,22 @@ export interface Native {
    * always optional, so a page never breaks on an older shell.
    */
   shareExport?(name: string): void;
+  /** Where the app runs: its own engine (`phone`) or a server's pages (`server`). */
+  appMode?(): string;
+  /** Switch between the phone and the server (asks for a server if none is saved). */
+  switchMode?(): void;
 }
 
 export function native(): Native | null {
   return (globalThis as { OpenRingNative?: Native }).OpenRingNative ?? null;
+}
+
+/** Whether the page is a server's, shown by the app as a thin client. */
+export function onServer(): boolean {
+  return native()?.appMode?.() === 'server';
+}
+
+/** The shell, when the page is the phone's own engine (not a server's). */
+export function phoneShell(): Native | null {
+  return onServer() ? null : native();
 }
