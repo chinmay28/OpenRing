@@ -142,8 +142,8 @@ the engine, CI on the sync PR shows it.
 ## 5. Versioning (as in CountRoster)
 
 `vYEAR.MONTH.<commit count>`. YEAR.MONTH comes from HEAD's committer date in UTC;
-the patch is `git rev-list --count HEAD`, upstream commits included, so the
-first build is about `v2026.12.152`. `ringlet/scripts/version.mjs` is the only
+the patch is `git rev-list --count HEAD`, upstream commits included (213 at
+the start of phase 1, so the first builds are `v2026.12.2xx`). `ringlet/scripts/version.mjs` is the only
 place the version is worked out:
 
 - `--cargo-env` sets `RINGLET_VERSION` for the engine's `env!`.
@@ -196,8 +196,14 @@ it).
 
 ## 9. Phases
 
-1. **Engine skeleton:** `RelayTransport` and the sync and store wiring. Health,
-   ring and sync API. `ringlet serve` with btleplug on Linux for testing.
+1. **Engine skeleton** (done): `RelayTransport` and the sync and store wiring.
+   Health, ring and sync API. `ringlet serve` with btleplug on Linux for
+   testing. See `engine/` and `CLAUDE.md`. The relay runs over a WebSocket
+   at `/_engine/link`, as designed. Two things were moved to later phases:
+   wrapping the key with an Android Keystore key (phase 2; until then it is a
+   0600 file in the app's private storage) and the `upstream-sync` workflow
+   (phase 3; `dco.yml` already skips upstream's commits, and `ringlet-ci.yml`
+   runs upstream's suite as well as ours).
 2. **Android shell:** pairing, the relay, `SyncWorker`, version, badge, icon.
    Screens: first screen, Ring, Settings.
 3. **Night, Trends and Live**, driven by capabilities. The `upstream-sync`
