@@ -1,0 +1,126 @@
+# Open Ring
+
+![Open Ring](art/readme-banner.jpg)
+
+An Android app, and a desktop server, that reads a smart ring with no cloud.
+It is built on the [open_oura](https://github.com/Th0rgal/open_oura) crates in
+this fork, which it uses unchanged and merges from upstream now and then.
+Design: [`DESIGN.md`](DESIGN.md). Notes for working here: [`CLAUDE.md`](CLAUDE.md).
+
+**Status: phase 3.** The app finds the ring, pairs it or imports its key,
+syncs it in the foreground and every 3 hours in the background, and shows
+nights, trends, live heart rate and the ring in a web client embedded in the
+engine. It can copy its data to a HomeAPI server and restore the ring from
+it. It hasn't been tried on a real ring yet.
+
+Open Ring is an independent project, not made or endorsed by Oura Health.
+
+## The engine
+
+`engine/` is the open_oura crates behind a local HTTP API:
+
+```
+Android shell ── WebSocket /_engine/link (BLE relay) ──┐
+                                                       ├─ openring-engine ─ OuraClient ─ oura-store (SQLite)
+web client ───── HTTP /api ────────────────────────────┘
+```
+
+- **`openring-engine`**: the phone's engine. The Android shell starts it with a
+  secret, reads its `OPENRING_ENGINE_READY {"port":…}` line, and relays BLE
+  for it. Writes go down the socket; the ring's notifications come back up.
+- **`openring serve`** (feature `ble`): the same engine on a desktop, reaching
+  the ring over btleplug.
+
+```bash
+cd openring
+cargo test
+cargo build --features ble
+./target/debug/openring serve --key-file key.hex --address A0:38:F8:xx:xx:xx
+# prints the bearer token; then:
+curl -H "Authorization: Bearer $TOKEN" localhost:8788/api/ring
+curl -X POST -H "Authorization: Bearer $TOKEN" localhost:8788/api/ring/sync
+```
+
+`openring serve` prints a `/_login?token=…` link that opens the web client in
+a desktop browser. API:
+
+| | |
+|---|---|
+| `GET /api/health` | version, upstream commit, API level |
+| `GET /api/ring` | device, battery, event totals, link and sync state |
+| `POST /api/ring/sync`, `GET /api/ring/sync` | start a sync (202, 409 while running); its status |
+| `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
+| `GET /api/live/hr` | live heart rate (server-sent events) |
+| `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
+| `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |
+| `GET /_engine/status` | health and the relay's state (shell only) |
+| `GET`/`PUT /_engine/ring` | which ring to connect to (shell only) |
+| `PUT`/`DELETE /_engine/key` | the ring's auth key, never read back (shell only) |
+| `GET /_engine/link` | the BLE relay WebSocket (shell only) |
+
+## The web client
+
+`web/` (Vite, React, TypeScript) is the dashboard: Night, Trends, Live, Ring
+and Settings. A release engine embeds `web/dist`; build the web first.
+
+```bash
+cd openring/web
+npm ci && npm test && npm run build
+OPENRING_ENGINE=http://127.0.0.1:8788 npm run dev   # proxies /api to a running engine
+```
+
+## The Android app
+
+`android/` is a thin Kotlin shell around the engine, as CountRoster's is:
+
+- `:core` (plain Kotlin, JVM-tested): the relay's wire format and state
+  machine (`RelayWire`, `RelayClient`, `RelayLink`), the launcher contract
+  (`EngineCommand`, `Ready`, `EngineProcess`), the engine's HTTP client and
+  `SyncRunner`. `RealEngineTest` runs the real engine through all of it, with
+  a fake GATT playing a scripted ring.
+- `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (companion
+  device pairing, pair a reset ring, import a key or restore from HomeAPI),
+  `MainActivity` (a WebView locked to the engine's origin) and `SyncWorker`.
+
+```bash
+openring/scripts/build-android.sh            # engine for arm64-v8a + x86_64, then assembleDebug
+openring/scripts/build-android.sh :core:test :app:testDebugUnitTest
+cd openring/android && ./gradlew --no-daemon -PcoreOnly :core:test   # no SDK needed
+```
+
+`build-android.sh` needs rustup, an Android SDK with an NDK, node and a JDK 17+.
+
+## Artwork
+
+`art/icon.png` and `art/banner.png` are the masters. Everything else (the
+launcher icon, the first screen's hero, the banner above, the store icon) is
+derived by `icons/`:
+
+```bash
+cd openring && go run -C icons . -root ..   # after changing the artwork
+cd openring/icons && go test ./...          # fails if a derived image is stale
+```
+
+## Upstream
+
+`.github/workflows/upstream-sync.yml` merges upstream open_oura's `main` once
+a week into the `upstream-sync` branch and opens a PR for it (merge it with a
+merge commit). A conflicting merge fails the run, which lists the files to
+resolve by hand.
+
+## Releases
+
+`.github/workflows/openring-release.yml` publishes `openring-android.apk` and
+`openring-linux-{amd64,arm64}` (each with a `.sha256`) when a commit on `main`
+builds a version that `CHANGELOG.md` has a `## <version>` section for.
+
+## Version
+
+`vYEAR.MONTH.<commit count>`, from `scripts/version.mjs`:
+`env $(node scripts/version.mjs --cargo-env) cargo build --release`.
+
+## License
+
+`openring/` is AGPL-3.0-only ([`LICENSE`](LICENSE)); the upstream crates it
+uses are MIT, and keep their own license (`../NOTICE`). An Open Ring build is
+the two combined, and is distributed under the AGPL.

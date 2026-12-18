@@ -1,0 +1,8 @@
+/target
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/*/build/
+/android/local.properties
+# Built by scripts/build-android.sh
+/android/app/src/main/jniLibs/

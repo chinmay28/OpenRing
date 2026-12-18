@@ -1,0 +1,215 @@
+package io.github.chinmay28.openring
+
+import android.Manifest
+import android.app.Activity
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.le.ScanResult
+import android.companion.AssociationInfo
+import android.companion.AssociationRequest
+import android.companion.BluetoothLeDeviceFilter
+import android.companion.CompanionDeviceManager
+import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import io.github.chinmay28.openring.core.EngineClient
+import io.github.chinmay28.openring.core.Ring
+import org.json.JSONObject
+import java.util.regex.Pattern
+
+/**
+ * The first screen: find the ring (Android's companion-device chooser, which
+ * needs no location permission and lets the app reach the ring from the
+ * background later), then give it a key — pair a factory-reset ring, or
+ * import the key file `oura pair` wrote; or restore both from a HomeAPI
+ * copy an earlier install made. Done once the engine has both.
+ */
+class SetupActivity : ComponentActivity() {
+    private val io = Screens.io()
+    private lateinit var find: Button
+    private lateinit var pair: Button
+    private lateinit var importKey: Button
+    private lateinit var done: Button
+    private lateinit var found: TextView
+    private lateinit var status: TextView
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (Build.VERSION.SDK_INT >= 31 && granted[Manifest.permission.BLUETOOTH_CONNECT] == false) {
+            say(getString(R.string.setup_need_bluetooth), error = true)
+        } else {
+            associate()
+        }
+    }
+
+    private val chooser = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val address = result.data?.let(::chosenAddress)
+        if (result.resultCode == Activity.RESULT_OK && address != null) useRing(address)
+    }
+
+    private val keyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importKey(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_setup)
+        find = findViewById(R.id.find)
+        pair = findViewById(R.id.pair)
+        importKey = findViewById(R.id.import_key)
+        done = findViewById(R.id.done)
+        found = findViewById(R.id.found)
+        status = findViewById(R.id.status)
+        Screens.footer(this)
+
+        find.setOnClickListener { permissions.launch(neededPermissions()) }
+        pair.setOnClickListener { pairRing() }
+        importKey.setOnClickListener { keyFile.launch(arrayOf("*/*")) }
+        findViewById<Button>(R.id.restore).setOnClickListener { restore() }
+        done.setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java))
+            finish()
+        }
+        refresh()
+    }
+
+    override fun onDestroy() {
+        io.shutdown()
+        super.onDestroy()
+    }
+
+    /** Show what the engine already has: a ring, a key. */
+    private fun refresh(): Unit = background(io, { RingStatus.parse(EngineClient(engine()).ring().orThrow().body) }) { r ->
+        r.onSuccess { ring ->
+            ring.address?.let { showRing(it) }
+            setKeyButtons(enabled = ring.configured)
+            done.isEnabled = ring.isSetUp
+        }.onFailure { say(getString(R.string.engine_failed, it.message), error = true) }
+    }
+
+    private fun associate() {
+        val cdm = getSystemService(CompanionDeviceManager::class.java)
+            ?: return say(getString(R.string.setup_no_chooser), error = true)
+        val filter = BluetoothLeDeviceFilter.Builder()
+            .setNamePattern(Pattern.compile("^" + Pattern.quote(Ring.NAME_PREFIX) + ".*"))
+            .build()
+        val request = AssociationRequest.Builder().addDeviceFilter(filter).setSingleDevice(false).build()
+        cdm.associate(
+            request,
+            object : CompanionDeviceManager.Callback() {
+                @Deprecated("Android 12 and lower; on 13+ onAssociationPending calls it")
+                override fun onDeviceFound(intentSender: IntentSender) {
+                    chooser.launch(IntentSenderRequest.Builder(intentSender).build())
+                }
+
+                override fun onFailure(error: CharSequence?) = say(error?.toString() ?: "", error = true)
+            },
+            null,
+        )
+    }
+
+    private fun useRing(address: String) {
+        say(null)
+        background(io, { EngineClient(engine()).putRing(address).orThrow() }) { r ->
+            r.onSuccess {
+                showRing(address)
+                setKeyButtons(enabled = true)
+            }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    private fun pairRing() {
+        say(getString(R.string.setup_working))
+        setKeyButtons(enabled = false)
+        background(io, {
+            EngineHost.get(this).awaitRelay()
+            EngineClient(engine()).pair().orThrow()
+        }) { r ->
+            setKeyButtons(enabled = true)
+            r.onSuccess { reply ->
+                val serial = runCatching { JSONObject(reply.body).getString("serial") }.getOrDefault("")
+                say(getString(R.string.setup_paired, serial))
+                done.isEnabled = true
+            }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    private fun importKey(uri: Uri) {
+        background(io, {
+            val text = contentResolver.openInputStream(uri)?.use { input ->
+                // A key file is 33 bytes; read no more than a little over that.
+                input.bufferedReader().use { r -> CharArray(MAX_KEY_FILE).let { buf -> String(buf, 0, maxOf(0, r.read(buf))) } }
+            } ?: ""
+            val hex = Ring.keyHex(text) ?: return@background null
+            EngineClient(engine()).putKey(hex).orThrow()
+        }) { r ->
+            r.onSuccess { reply ->
+                if (reply == null) return@onSuccess say(getString(R.string.setup_bad_key), error = true)
+                say(getString(R.string.setup_imported))
+                done.isEnabled = true
+            }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    private fun restore() {
+        val url = findViewById<EditText>(R.id.homeapi_url).text.toString().trim()
+        if (url.isEmpty()) return
+        say(getString(R.string.setup_working))
+        background(io, {
+            val reply = EngineClient(engine()).restoreFromHomeApi(url).orThrow()
+            JSONObject(reply.body).optBoolean("key_restored")
+        }) { r ->
+            r.onSuccess { keyRestored ->
+                say(getString(if (keyRestored) R.string.setup_restored else R.string.setup_restored_no_key))
+                refresh()
+            }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    private fun showRing(address: String) {
+        found.text = getString(R.string.setup_found, address)
+        found.visibility = View.VISIBLE
+    }
+
+    private fun setKeyButtons(enabled: Boolean) {
+        pair.isEnabled = enabled
+        importKey.isEnabled = enabled
+    }
+
+    private fun say(message: String?, error: Boolean = false) {
+        status.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
+        status.text = message
+        status.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
+    }
+
+    private fun neededPermissions(): Array<String> = buildList {
+        if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toTypedArray()
+
+    companion object {
+        private const val MAX_KEY_FILE = 4096
+
+        /** The chosen ring's address: AssociationInfo on 13+, the device or scan result before. */
+        @Suppress("DEPRECATION")
+        fun chosenAddress(data: Intent): String? {
+            if (Build.VERSION.SDK_INT >= 33) {
+                data.getParcelableExtra(CompanionDeviceManager.EXTRA_ASSOCIATION, AssociationInfo::class.java)
+                    ?.deviceMacAddress?.toString()?.let { return Ring.address(it) }
+            }
+            return when (val d = data.getParcelableExtra<android.os.Parcelable>(CompanionDeviceManager.EXTRA_DEVICE)) {
+                is ScanResult -> Ring.address(d.device.address)
+                is BluetoothDevice -> Ring.address(d.address)
+                else -> null
+            }
+        }
+    }
+}

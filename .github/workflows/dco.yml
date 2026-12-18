@@ -1,0 +1,54 @@
+name: DCO sign-off
+
+# Every commit of ours in a pull request must carry a `Signed-off-by` trailer
+# matching its author (`git commit -s`): that is how contributors accept the
+# CLA. Commits that came from upstream open_oura (reachable from its main)
+# are not ours to sign off and are skipped, so an upstream-sync PR passes.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  dco-check:
+    name: Verify Signed-off-by on our commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Fetch upstream open_oura
+        run: |
+          git remote add upstream https://github.com/Th0rgal/open_oura.git
+          git fetch --no-tags upstream main
+
+      - name: Verify sign-off
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          fail=0
+          checked=0
+          # Ours: in this PR, not in upstream's history, not a merge.
+          for sha in $(git rev-list --no-merges "$HEAD_SHA" ^"$BASE_SHA" ^upstream/main); do
+            checked=$((checked + 1))
+            author="$(git show -s --format='%an <%ae>' "$sha")"
+            if git show -s --format='%B' "$sha" | grep -qiF "Signed-off-by: ${author}"; then
+              echo "  ok  $sha  $author"
+            else
+              echo "::error::commit $sha is missing 'Signed-off-by: ${author}'"
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then
+            echo "Fix with: git rebase --signoff ${BASE_SHA} && git push --force-with-lease"
+            echo "and commit with: git commit -s"
+            exit 1
+          fi
+          echo "All ${checked} commit(s) of ours are signed off."

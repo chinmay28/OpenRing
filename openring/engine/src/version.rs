@@ -1,0 +1,21 @@
+//! The engine's version and the upstream commit it was built from, stamped at
+//! build time by `scripts/version.mjs --cargo-env` (the one place the scheme
+//! lives; see its header). An unstamped build (`cargo build`/`cargo test`
+//! straight) reports `v0.0.0` and `unknown`: visibly not a release. Never
+//! assert the stamped string in a test; it changes with every commit.
+
+/// `vYEAR.MONTH.<commit count>`.
+pub const VERSION: &str = match option_env!("OPENRING_VERSION") {
+    Some(v) => v,
+    None => "v0.0.0",
+};
+
+/// The open_oura commit this build's crates come from (short hash).
+pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
+    Some(v) => v,
+    None => "unknown",
+};
+
+/// Bumped whenever the API gains something a client may send or rely on.
+/// 2: nights (`/api/nights`), live heart rate (`/api/live/hr`), the web client.
+pub const API_LEVEL: u32 = 2;
