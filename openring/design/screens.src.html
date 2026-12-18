@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Ring screens</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Open Ring tokens: the artwork's palette (art/icon.png, art/banner.png): its deep
+   teal backdrop and the emerald of the ring's sensors; coral for heart, sky for oxygen. */
+:root{
+  --bg:#011f23; --surface:#062c31; --raised:#0a363c; --line:#0f4047;
+  --text:#e6f2f0; --muted:#8fb3ae; --faint:#5d817c;
+  --primary:#209d7a; --primary-ink:#00191d;
+  --heart:#ff7a6b; --sky:#6cb6ff; --warm:#f2b866; --deep:#3d5bd9; --rem:#2fc79a; --light:#8fa6ff;
+  font-family:Inter,system-ui,sans-serif;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#00151a;color:var(--text);font:15px/1.45 Inter,system-ui,sans-serif;padding:32px 16px}
+.wall{display:flex;flex-wrap:wrap;gap:36px;justify-content:center}
+figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px}
+figcaption{color:var(--muted);font-size:14px;max-width:360px;text-align:center}
+.phone{width:360px;height:800px;border-radius:40px;background:var(--bg);border:9px solid #23282e;box-shadow:0 30px 60px #0008, inset 0 0 0 1px #000;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.status{height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:12px;color:var(--text);flex:none}
+.status i{width:80px;height:20px;border-radius:12px;background:#000;display:block}
+.top{display:flex;align-items:center;gap:10px;padding:10px 18px 8px;flex:none}
+.top h1{font-size:20px;margin:0;font-weight:700;letter-spacing:-.01em;flex:1}
+.mark{width:26px;height:26px;border-radius:8px;object-fit:cover;display:block}
+.dev{width:28px;height:28px;border-radius:50%;opacity:.7;filter:grayscale(.3)}
+.body{flex:1;overflow:hidden;padding:4px 16px 12px;display:flex;flex-direction:column;gap:10px}
+.nav{flex:none;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--surface);padding:8px 4px 16px}
+.nav a{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:var(--muted);text-decoration:none}
+.nav a.on{color:var(--primary)}
+.nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+.card h2{font-size:13px;color:var(--muted);font-weight:500;margin:0 0 8px;display:flex;justify-content:space-between}
+.sub{color:var(--muted);font-size:13px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:11px 12px}
+.tile b{display:block;font-size:24px;font-weight:600;letter-spacing:-.02em}
+.tile b small{font-size:13px;color:var(--muted);font-weight:500;margin-left:3px}
+.tile span{font-size:12px;color:var(--muted)}
+.tile em{font-style:normal;font-size:12px}
+.up{color:var(--primary)} .down{color:var(--warm)}
+.pending{border-style:dashed;background:transparent}
+.pending b{color:var(--faint);font-size:15px;font-weight:500}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:4px 9px;border-radius:99px;background:var(--raised);color:var(--muted)}
+.chip.ok{color:var(--primary)}
+.chip.ok::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--primary)}
+.window{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-top:6px}
+.big{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.05}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.row:first-of-type{border-top:0}
+.row span:last-child{color:var(--muted)}
+.mono{font-family:"JetBrains Mono",monospace;font-size:13px}
+.tog{width:40px;height:24px;border-radius:12px;background:var(--line);position:relative;flex:none}
+.tog::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--muted)}
+.tog.on{background:var(--primary)} .tog.on::after{left:19px;background:#fff}
+.btn{display:block;text-align:center;padding:13px;border-radius:12px;font-weight:600;font-size:15px;background:var(--primary);color:var(--primary-ink)}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--primary);border-radius:4px}
+svg.chart{width:100%;display:block}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+/* first screen */
+.hero{flex:1;display:flex;flex-direction:column;padding:18px 20px 16px;gap:14px}
+.heroart{display:block;margin:-18px -20px 0;width:calc(100% + 40px)}
+.hero h1{font-size:28px;margin:0;letter-spacing:-.02em;line-height:1.1}
+.pick{border:1.5px solid var(--line);border-radius:16px;padding:14px;display:flex;gap:12px;background:var(--surface)}
+.pick.sel{border-color:var(--primary);background:#07362f}
+.pick b{display:block;font-size:15px;margin-bottom:2px}
+.pick p{margin:0;font-size:13px;color:var(--muted)}
+.dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--muted);flex:none;margin-top:2px}
+.sel .dot{border:6px solid var(--primary)}
+.foot{display:flex;align-items:center;justify-content:space-between;color:var(--faint);font-size:12px;margin-top:auto}
+.foot img{width:30px;height:30px;border-radius:50%}
+.found{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);background:var(--raised);border-radius:12px;padding:10px 12px}
+/* live */
+.live{display:flex;flex-direction:column;align-items:center;padding:18px 0 4px}
+.live .n{font-size:88px;font-weight:700;letter-spacing:-.04em;line-height:1;color:var(--heart)}
+.live .u{color:var(--muted);font-size:14px;margin-top:2px}
+.ibi{display:flex;gap:6px;flex-wrap:wrap}
+.ibi span{font-family:"JetBrains Mono",monospace;font-size:12px;padding:3px 7px;border-radius:6px;background:var(--raised);color:var(--muted)}
+/* flash */
+.veil{position:absolute;inset:0;background:#0f1317c7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;z-index:3}
+.veil img{width:230px;height:230px;border-radius:50%;box-shadow:0 20px 50px #000a}
+.veil p{font-family:"JetBrains Mono",monospace;color:var(--muted);letter-spacing:.08em;margin:0;font-size:15px}
+.blur{filter:blur(2px);opacity:.7}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--raised);border-radius:10px;padding:3px;font-size:13px;text-align:center}
+.seg span{padding:6px 0;border-radius:8px;color:var(--muted)}
+.seg .on{background:var(--line);color:var(--text)}
+.note{font-size:12px;color:var(--faint)}
+</style>
+</head>
+<body>
+<div class="wall" id="wall"></div>
+<script>
+{
+const BADGE="data:image/png;base64,@@BADGE@@";
+const BADGE_FULL="data:image/png;base64,@@BADGE_FULL@@";
+const HERO="data:image/jpeg;base64,@@HERO@@";
+const ICON="data:image/png;base64,@@ICON@@";
+const VERSION="v2026.12.163";
+
+const icons={
+  night:'<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  trends:'<path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/>',
+  live:'<path d="M3 12h4l2-5 4 10 2-5h6"/>',
+  ring:'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3.5"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 19.4 9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
+};
+const nav=on=>'<nav class="nav">'+['night','trends','live','ring','settings'].map(k=>
+  `<a class="${k===on?'on':''}"><svg viewBox="0 0 24 24">${icons[k]}</svg>${k[0].toUpperCase()+k.slice(1)}</a>`).join('')+'</nav>';
+const status='<div class="status"><span>7:02</span><i></i><span>72%</span></div>';
+const top=t=>`<header class="top"><img class="mark" src="${ICON}" alt=""><h1>${t}</h1><img class="dev" src="${BADGE}" alt=""></header>`;
+const phone=(inner,cap)=>`<figure><div class="phone">${status}${inner}</div><figcaption>${cap}</figcaption></figure>`;
+
+// deterministic sample data
+let s=7; const rnd=()=>((s=(s*16807)%2147483647)/2147483647);
+const hr=[...Array(86)].map((_,i)=>{const t=i/85;return 58-14*Math.sin(Math.PI*Math.min(t*1.15,1))+(rnd()-.5)*4+(t>.93?8:0)});
+const hrv=[...Array(86)].map((_,i)=>{const t=i/85;return 38+40*Math.sin(Math.PI*Math.min(t*1.1,1))+(rnd()-.5)*14});
+const line=(arr,w,h,lo,hi,col,fill)=>{const p=arr.map((v,i)=>`${(i/(arr.length-1)*w).toFixed(1)},${(h-(v-lo)/(hi-lo)*h).toFixed(1)}`).join(' ');
+  return (fill?`<polygon points="0,${h} ${p} ${w},${h}" fill="${col}" opacity=".12"/>`:'')+`<polyline points="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`};
+// hypnogram: 0 awake 1 rem 2 light 3 deep
+const stages=[0,2,2,3,3,3,2,2,1,2,3,3,2,2,1,1,2,0,2,2,3,2,2,1,1,1,2,2,2,1,1,0,2,2,1,1,1,1,2,0];
+const scol=['var(--warm)','var(--rem)','var(--light)','var(--deep)'];
+const hyp=(w,h)=>{const bw=w/stages.length,rh=h/4;return stages.map((v,i)=>`<rect x="${(i*bw).toFixed(1)}" y="${v*rh+2}" width="${(bw+.6).toFixed(1)}" height="${rh-4}" rx="2" fill="${scol[v]}"/>`).join('')
+  +['Awake','REM','Light','Deep'].map((l,i)=>`<text x="0" y="${i*rh+rh/2+4}" font-size="0" fill="none">${l}</text>`).join('')};
+
+const screens=[];
+
+// 1 first screen
+screens.push(phone(`<div class="hero">
+  <img class="heroart" src="${HERO}" alt="">
+  <h1>Your ring, read on this phone.</h1>
+  <p class="sub" style="margin:0">Nothing leaves the device. Pick how Open Ring should talk to it.</p>
+  <div class="found"><span class="chip ok">Found</span> Ring Gen3 · ‑58 dBm · A2:4C:…:91</div>
+  <div class="pick sel"><span class="dot"></span><div><b>Pair a ring I've reset</b><p>Open Ring writes a new key to the ring and keeps it here.</p></div></div>
+  <div class="pick"><span class="dot"></span><div><b>I already have its key</b><p>Import the 16‑byte key file exported from another client.</p></div></div>
+  <span class="btn">Continue</span>
+  <div class="foot"><span class="mono">${VERSION}</span><img src="${BADGE}" alt=""></div>
+</div>`,'First screen — scan, then pair a reset ring or import a key. Version line and developer badge as on SAND Vault and CountRoster.'));
+
+// 2 night
+const W=300;
+screens.push(phone(`${top('Last night')}<div class="body">
+  <div class="card"><h2><span>Wed 16 → Thu 17 Dec</span><span class="chip ok">Synced 06:58</span></h2>
+    <div class="big">7h 09m <span class="sub" style="font-size:15px;font-weight:500">asleep</span></div>
+    <svg class="chart" viewBox="0 0 ${W} 64" height="64">${hyp(W,64)}</svg>
+    <div class="window"><span>23:42</span><span>efficiency 91%</span><span>06:51</span></div>
+    <div class="legend" style="margin-top:6px"><span><i style="background:var(--deep)"></i>Deep 1h 21m</span><span><i style="background:var(--light)"></i>Light 3h 58m</span><span><i style="background:var(--rem)"></i>REM 1h 50m</span></div>
+  </div>
+  <div class="tiles">
+    <div class="tile"><span>Lowest heart rate</span><b>44<small>bpm</small></b><em class="up">−2 vs baseline</em></div>
+    <div class="tile"><span>HRV (RMSSD)</span><b>71<small>ms</small></b><em class="up">+9 vs baseline</em></div>
+    <div class="tile"><span>Skin temperature</span><b>+0.3<small>°C</small></b><em class="down">above baseline</em></div>
+    <div class="tile"><span>SpO₂ average</span><b>96<small>%</small></b><em style="color:var(--muted)">R 0.71 · PI 4.1%</em></div>
+  </div>
+  <div class="card"><h2><span>Heart rate &amp; HRV overnight</span></h2>
+    <svg class="chart" viewBox="0 0 ${W} 70" height="70">${line(hrv,W,70,10,100,'var(--primary)',true)}${line(hr,W,70,30,75,'var(--heart)')}</svg>
+    <div class="legend"><span><i style="background:var(--heart)"></i>Heart rate</span><span><i style="background:var(--primary)"></i>HRV</span></div>
+  </div>
+  <div class="tile pending"><span>Readiness score</span><b>Waiting on upstream port</b></div>
+</div>${nav('night')}`,'Night — the metrics oura-analysis already ports (durations, HRV, temperature, SpO₂, baselines). Scores show as pending until upstream ports them.'));
+
+// 3 trends
+const days=30; const rhr=[...Array(days)].map((_,i)=>47+Math.sin(i/4)*2+(rnd()-.5)*3+(i>24?2.5:0));
+const hv=[...Array(days)].map((_,i)=>64+Math.cos(i/5)*6+(rnd()-.5)*10-(i>24?8:0));
+const band=(w,h,lo,hi,a,b)=>`<rect x="0" y="${h-(b-lo)/(hi-lo)*h}" width="${w}" height="${(b-a)/(hi-lo)*h}" fill="var(--text)" opacity=".06" rx="4"/>`;
+const bars=(arr,w,h,lo,hi,col)=>arr.map((v,i)=>{const bw=w/arr.length;const y=h-(v-lo)/(hi-lo)*h;return `<rect x="${(i*bw+1).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${(h-y).toFixed(1)}" rx="2" fill="${col}" opacity="${i===arr.length-1?1:.55}"/>`}).join('');
+screens.push(phone(`${top('Trends')}<div class="body">
+  <div class="seg"><span>7 d</span><span class="on">30 d</span><span>90 d</span><span>Year</span></div>
+  <div class="card"><h2><span>Resting heart rate</span><span>48 bpm</span></h2>
+    <svg class="chart" viewBox="0 0 ${W} 100" height="100">${band(W,100,38,58,45,50)}${bars(rhr,W,100,38,58,'var(--heart)')}</svg>
+    <div class="legend"><span>Shaded: your baseline (45–50)</span></div></div>
+  <div class="card"><h2><span>HRV</span><span>58 ms</span></h2>
+    <svg class="chart" viewBox="0 0 ${W} 100" height="100">${band(W,100,30,90,58,72)}${line(hv,W,100,30,90,'var(--primary)',true)}</svg>
+    <div class="legend"><span>Lower for 5 nights — after a late week</span></div></div>
+  <div class="card"><h2><span>Temperature vs baseline</span><span>+0.3 °C</span></h2>
+    <svg class="chart" viewBox="0 0 ${W} 60" height="60"><line x1="0" x2="${W}" y1="30" y2="30" stroke="var(--line)"/>${[...Array(days)].map((_,i)=>{const v=(Math.sin(i/3)*.25+(rnd()-.5)*.2+(i>24?.25:0));const bw=W/days;const h=Math.abs(v)*60;return `<rect x="${i*bw+1}" y="${v>0?30-h:30}" width="${bw-2}" height="${h}" rx="1.5" fill="${v>0?'var(--warm)':'var(--sky)'}"/>`}).join('')}</svg></div>
+</div>${nav('trends')}`,'Trends — nightly values against the personal baseline from oura-analysis::baseline, kept in the store so it accumulates.'));
+
+// 4 live
+const wave=[...Array(120)].map((_,i)=>{const p=(i%20)/20;return p<.08?40+p*500:p<.16?80-(p-.08)*700:p<.4?25+Math.sin(p*12)*4:22});
+screens.push(phone(`${top('Live')}<div class="body">
+  <div class="live"><div class="n">58</div><div class="u">bpm · from inter‑beat intervals</div></div>
+  <div class="card"><h2><span>Last 60 s</span><span class="chip ok">Streaming</span></h2>
+    <svg class="chart" viewBox="0 0 ${W} 80" height="80">${line(wave,W,80,0,100,'var(--heart)')}</svg></div>
+  <div class="card"><h2><span>Inter‑beat intervals</span><span>ms</span></h2>
+    <div class="ibi">${[1034,1021,1046,998,1012,1040,1057,1029,1003,1018,1044,1031].map(v=>`<span>${v}</span>`).join('')}</div></div>
+  <div class="tiles"><div class="tile"><span>Session</span><b>1:12</b></div><div class="tile"><span>Ring battery</span><b>72<small>%</small></b></div></div>
+  <span class="btn ghost">Stop streaming</span>
+  <p class="note" style="margin:0">Live streams are power‑hungry; Open Ring always sends the stop, even if you leave the screen.</p>
+</div>${nav('live')}`,'Live — live_heart_rate and the accelerometer stream from OuraClient, torn down on stop or when the screen goes away.'));
+
+// 5 ring
+screens.push(phone(`${top('Ring')}<div class="body">
+  <div class="card" style="display:flex;gap:14px;align-items:center">
+    <svg width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="22" fill="none" stroke="var(--line)" stroke-width="6"/><circle cx="28" cy="28" r="22" fill="none" stroke="var(--primary)" stroke-width="6" stroke-dasharray="${2*Math.PI*22*.72} 999" transform="rotate(-90 28 28)" stroke-linecap="round"/><text x="28" y="33" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="600">72</text></svg>
+    <div><b style="font-size:17px">Ring Gen3 Horizon</b><div class="sub">Firmware 3.4.3 · serial ••••7Q2K</div><div class="sub">Battery 72% · not charging</div></div></div>
+  <div class="card"><h2><span>Sync</span><span class="chip ok">Background on</span></h2>
+    <div class="row"><span>Draining history events</span><span>4,210 / ~6,000</span></div>
+    <div class="bar"><i style="width:70%"></i></div>
+    <div class="row" style="margin-top:6px"><span>Last full sync</span><span>06:58 · 18,402 events</span></div>
+    <div class="row"><span>Next background sync</span><span>~ 10:00</span></div></div>
+  <div class="card"><h2><span>Measurements on the ring</span></h2>
+    <div class="row"><span>Daytime heart rate</span><span class="tog on"></span></div>
+    <div class="row"><span>Blood oxygen (SpO₂)</span><span class="tog on"></span></div>
+    <div class="row"><span>Temperature</span><span class="tog on"></span></div>
+    <div class="row"><span>Experimental features</span><span class="tog"></span></div></div>
+  <div class="row" style="border:0;color:var(--muted)"><span>Advanced: RData, re‑decode, factory reset</span><span>›</span></div>
+</div>${nav('ring')}`,'Ring — device info, battery, the incremental drain into oura-store, and feature toggles. Destructive actions sit behind Advanced with a typed confirmation.'));
+
+// 6 settings/about
+screens.push(phone(`${top('Settings')}<div class="body">
+  <div class="card"><h2><span>Data</span></h2>
+    <div class="row"><span>Export database (.sqlite)</span><span>›</span></div>
+    <div class="row"><span>Re‑decode stored events</span><span>›</span></div>
+    <div class="row"><span>Auth key</span><span>Export · Replace</span></div></div>
+  <div class="card"><h2><span>Units &amp; display</span></h2>
+    <div class="row"><span>Temperature</span><span>°C</span></div>
+    <div class="row"><span>Day starts at</span><span>18:00</span></div></div>
+  <div class="card"><h2><span>About</span></h2>
+    <div class="row"><span>Version</span><span class="mono">${VERSION}</span></div>
+    <div class="row"><span>Engine built on</span><span class="mono">open_oura ef5d6c3</span></div>
+    <div class="row"><span>Upstream merged</span><span>8 Dec 2026</span></div>
+    <div class="row"><span>Third‑party notices</span><span>›</span></div>
+    <div class="row" style="align-items:center"><span>Built by CM Hegday</span><img src="${BADGE}" style="width:34px;height:34px;border-radius:50%" alt=""></div></div>
+</div>${nav('settings')}`,'Settings → About — the calendar version, the upstream commit the engine was built from, and the developer badge.'));
+
+// 7 dev flash
+screens.push(phone(`<div class="blur" style="flex:1;display:flex;flex-direction:column">${top('Settings')}<div class="body"><div class="card" style="height:220px"></div><div class="card" style="height:180px"></div></div></div>
+  <div class="veil"><img src="${BADGE_FULL}" alt="Developer badge"><p>github.com/chinmay28</p></div>`,'Tap the badge — the same three‑second full‑screen flash, timeline shared with CountRoster’s DevFlash.'));
+
+document.getElementById('wall').innerHTML=screens.join('');
+}
+</script>
+</body>
+</html>

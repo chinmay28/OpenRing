@@ -1,0 +1,82 @@
+package io.github.chinmay28.openring.core
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+
+/**
+ * The shell's own calls to the engine, with the bearer secret. Bodies come
+ * back as text: `:app` reads them with Android's org.json, and :core stays
+ * free of a JSON library.
+ */
+class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
+
+    /** One answer: the status and the body. */
+    data class Reply(val status: Int, val body: String) {
+        val ok: Boolean get() = status in 200..299
+
+        /** The engine's `{"error": "…"}` message, or the body. */
+        val error: String get() = errorField.find(body)?.groupValues?.get(1)?.unescape() ?: body
+
+        fun orThrow(): Reply = if (ok) this else throw IOException("engine answered $status: $error")
+    }
+
+    fun health(): Reply = request("GET", "/api/health")
+    fun ring(): Reply = request("GET", "/api/ring")
+    override fun syncStatus(): Reply = request("GET", "/api/ring/sync")
+
+    /** 202 started, 409 already running. */
+    override fun startSync(): Reply = request("POST", "/api/ring/sync")
+
+    fun putRing(address: String, name: String? = null): Reply = request(
+        "PUT",
+        "/_engine/ring",
+        "{\"address\":${json(address)},\"name\":${name?.let(::json) ?: "null"}}",
+    )
+
+    fun putKey(hex: String): Reply = request("PUT", "/_engine/key", "{\"key\":${json(hex)}}")
+
+    fun deleteKey(): Reply = request("DELETE", "/_engine/key")
+
+    /** Install a key on the factory-reset ring: 200, 400 no ring, 409 busy, 502 the ring refused. */
+    fun pair(): Reply = request("POST", "/_engine/pair", readTimeoutMillis = 120_000)
+
+    private fun request(method: String, path: String, body: String? = null, readTimeoutMillis: Int = 30_000): Reply {
+        val conn = URI(endpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = method
+            conn.connectTimeout = 5_000
+            conn.readTimeout = readTimeoutMillis
+            conn.setRequestProperty("Authorization", "Bearer ${endpoint.secret}")
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val status = conn.responseCode
+            val stream = if (status >= 400) conn.errorStream else conn.inputStream
+            return Reply(status, stream?.bufferedReader()?.use { it.readText() } ?: "")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        private val errorField = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+
+        private fun String.unescape() = replace("\\\"", "\"").replace("\\\\", "\\")
+
+        fun json(s: String): String = buildString {
+            append('"')
+            for (c in s) {
+                when {
+                    c == '"' -> append("\\\"")
+                    c == '\\' -> append("\\\\")
+                    c < ' ' -> append("\\u%04x".format(c.code))
+                    else -> append(c)
+                }
+            }
+            append('"')
+        }
+    }
+}

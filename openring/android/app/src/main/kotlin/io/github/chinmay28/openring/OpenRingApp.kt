@@ -1,0 +1,25 @@
+package io.github.chinmay28.openring
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+
+class OpenRingApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        SyncWorker.createChannel(this)
+        SyncWorker.schedule(this)
+        // The engine's zone is fixed at launch: a new zone means a new engine.
+        ContextCompat.registerReceiver(
+            this,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = EngineHost.get(context).restart()
+            },
+            IntentFilter(Intent.ACTION_TIMEZONE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+}

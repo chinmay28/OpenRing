@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.OpenRing" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/openring_bg</item>
+        <item name="android:colorBackground">@color/openring_bg</item>
+        <item name="android:statusBarColor">@color/openring_bg</item>
+        <item name="android:navigationBarColor">@color/openring_bg</item>
+        <item name="android:colorAccent">@color/openring_primary</item>
+        <item name="android:colorPrimary">@color/openring_primary</item>
+        <item name="android:textColorPrimary">@color/openring_text</item>
+        <item name="android:textColorSecondary">@color/openring_muted</item>
+    </style>
+</resources>

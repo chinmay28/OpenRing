@@ -1,0 +1,103 @@
+name: Open Ring
+
+# Open Ring's engine (openring/) and the upstream crates it is built on. Both run
+# on every change to either, so a merge from upstream that breaks the engine
+# fails here, on the sync PR, before it reaches main.
+
+on:
+  push:
+    paths:
+      - 'openring/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/openring-ci.yml'
+  pull_request:
+    paths:
+      - 'openring/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/openring-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    name: Upstream crates (cargo test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  engine:
+    name: Engine (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: openring
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version is the commit count
+      - name: Fetch upstream open_oura (for the upstream commit stamp)
+        working-directory: .
+        run: |
+          git remote add upstream https://github.com/Th0rgal/open_oura.git
+          git fetch --no-tags upstream main
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: openring
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --features ble -- -D warnings
+      - name: Test
+        run: env $(node scripts/version.mjs --cargo-env) cargo test --features ble
+
+  icons:
+    name: Icons match the artwork (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: openring/icons
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: openring/icons/go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+
+  android:
+    name: Android (core tests, app build, unit tests, lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # versionCode is the commit count
+      - name: Fetch upstream open_oura (for the upstream commit stamp)
+        run: |
+          git remote add upstream https://github.com/Th0rgal/open_oura.git
+          git fetch --no-tags upstream main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK
+        run: sdkmanager "ndk;28.2.13676358"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: openring
+      - name: Build and test
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: openring/scripts/build-android.sh assembleDebug :core:test :app:testDebugUnitTest :app:lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openring-debug-apk
+          path: openring/android/app/build/outputs/apk/debug/*.apk

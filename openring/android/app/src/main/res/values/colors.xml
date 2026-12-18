@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Taken from the artwork (art/icon.png, art/banner.png): the deep teal
+         backdrop and the emerald of the ring's sensors. The app is dark only,
+         like the artwork. -->
+    <color name="openring_bg">#011F23</color>
+    <color name="openring_surface">#062C31</color>
+    <color name="openring_border">#0F4047</color>
+    <color name="openring_text">#E6F2F0</color>
+    <color name="openring_muted">#8FB3AE</color>
+    <color name="openring_primary">#209D7A</color>
+    <color name="openring_primary_ink">#00191D</color>
+    <color name="openring_danger">#F87171</color>
+</resources>

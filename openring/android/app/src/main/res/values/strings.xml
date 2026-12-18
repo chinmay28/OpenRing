@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Open Ring</string>
+    <string name="tagline">Your ring, your phone, no cloud.</string>
+    <string name="independent">An independent project, not made or endorsed by Oura Health.</string>
+    <string name="engine_failed">Open Ring couldn’t start its engine: %1$s</string>
+    <string name="retry">Try again</string>
+
+    <!-- The first screen -->
+    <string name="setup_find_title">1 · Find your ring</string>
+    <string name="setup_find_body">Put the ring on its charger, close to the phone. Android shows the rings it can see; pick yours.</string>
+    <string name="setup_find">Find my ring</string>
+    <string name="setup_found">Ring %1$s</string>
+    <string name="setup_key_title">2 · Give it a key</string>
+    <string name="setup_key_body">The ring only talks to an app that knows its key. A ring reset to factory settings takes a new one from Open Ring; if you already have its key (from the oura tool), import the file instead.</string>
+    <string name="setup_pair">Pair a reset ring</string>
+    <string name="setup_import">Import a key file</string>
+    <string name="setup_working">Talking to the ring…</string>
+    <string name="setup_paired">Paired with %1$s.</string>
+    <string name="setup_imported">Key saved.</string>
+    <string name="setup_bad_key">That file isn’t a ring key: it should hold 32 hex digits.</string>
+    <string name="setup_need_bluetooth">Open Ring needs the Nearby devices permission to talk to the ring.</string>
+    <string name="setup_no_chooser">This phone has no companion-device chooser.</string>
+    <string name="setup_done">Done</string>
+
+    <!-- The ring screen -->
+    <string name="ring_serial">Serial</string>
+    <string name="ring_firmware">Firmware</string>
+    <string name="ring_battery">Battery</string>
+    <string name="ring_last_sync">Last sync</string>
+    <string name="ring_events">Events stored</string>
+    <string name="ring_never">Never</string>
+    <string name="ring_unknown">—</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_running">Syncing… %1$s</string>
+    <string name="sync_failed">The last sync failed: %1$s</string>
+    <string name="sync_done">Synced %1$d new events.</string>
+    <string name="ring_setup_again">Set up the ring again</string>
+    <string name="version">%1$s · open_oura %2$s</string>
+
+    <!-- Background sync -->
+    <string name="sync_channel">Ring sync</string>
+    <string name="sync_notification">Syncing your ring</string>
+
+    <string name="dev_badge">Show the developer badge</string>
+    <string name="dev_badge_full">Built by CM Hegday — 0x434d</string>
+    <string name="dev_handle">github.com/chinmay28</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/openring_border" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+    <item>
+        <ripple android:color="#3300191D">
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/openring_primary" />
+                    <corners android:radius="12dp" />
+                </shape>
+            </item>
+        </ripple>
+    </item>
+</selector>
