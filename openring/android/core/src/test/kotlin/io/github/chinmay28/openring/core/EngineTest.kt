@@ -20,6 +20,7 @@ class EngineTest {
             mapOf("OPENRING_ENGINE_SECRET" to "s3cret", "TMPDIR" to "/cache", "SQLITE_TMPDIR" to "/cache"),
             cmd.environment("s3cret"),
         )
+        assertEquals("ab".repeat(32), cmd.environment("s3cret", "ab".repeat(32))["OPENRING_ENGINE_SEAL"])
         assertFalse(EngineCommand("b", "d", "").argv().contains("--tz"))
     }
 

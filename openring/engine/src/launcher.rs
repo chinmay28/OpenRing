@@ -16,6 +16,9 @@ use std::io::Read;
 use serde::Serialize;
 
 pub const SECRET_ENV: &str = "OPENRING_ENGINE_SECRET";
+/// 64 hex digits: the [`crate::seal::Seal`] for the ring's key. Optional;
+/// the Android shell always passes one when the Keystore works.
+pub const SEAL_ENV: &str = "OPENRING_ENGINE_SEAL";
 pub const READY_PREFIX: &str = "OPENRING_ENGINE_READY ";
 
 #[derive(Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -45,6 +48,13 @@ pub fn take_secret() -> Option<String> {
     let secret = std::env::var(SECRET_ENV).ok();
     std::env::remove_var(SECRET_ENV);
     secret
+}
+
+/// The seal from the environment, removed from it like the secret.
+pub fn take_seal() -> Result<Option<crate::seal::Seal>, String> {
+    let seal = std::env::var(SEAL_ENV).ok();
+    std::env::remove_var(SEAL_ENV);
+    seal.map(|s| crate::seal::Seal::from_hex(&s)).transpose()
 }
 
 /// Use `zone` as local time. Android has no timezone a static binary can

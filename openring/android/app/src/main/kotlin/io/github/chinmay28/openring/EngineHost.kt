@@ -90,7 +90,12 @@ class EngineHost private constructor(private val app: Context) {
             tmpDir = app.cacheDir.path,
         )
         val secret = Endpoint.newSecret()
-        val started = EngineProcess.start(command.argv(), command.environment(secret), workingDir = dataDir) { line ->
+        // The ring's key is sealed with this; without a usable Keystore it stays
+        // a private file, as before.
+        val seal = runCatching { KeystoreSeal.obtain(app) }
+            .onFailure { Log.w(TAG, "no seal for the ring's key", it) }
+            .getOrNull()
+        val started = EngineProcess.start(command.argv(), command.environment(secret, seal), workingDir = dataDir) { line ->
             Log.i(ENGINE_TAG, line)
         }
         val ep = Endpoint(started.ready.port, secret, started.ready.version)
@@ -112,7 +117,7 @@ class EngineHost private constructor(private val app: Context) {
         private const val TAG = "OpenRing"
         private const val ENGINE_TAG = "OpenRingEngine"
 
-        /** The engine's data: the database, ring.json and ring.key. */
+        /** The engine's data: the database, ring.json and the ring's key (sealed). */
         const val ENGINE_DIR = "engine"
 
         @Volatile

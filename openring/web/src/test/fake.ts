@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Api, Beat, EventLog, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Api, Beat, EventLog, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -82,6 +82,12 @@ export class FakeApi implements Api {
     const s = this.list.nights.find((n) => n.id === id);
     if (!s) throw new ApiError(404, 'no such night');
     return this.details.get(id) ?? night(s);
+  }
+  exported: Export | null = { name: 'openring-2026-12-18.sqlite', bytes: 73728 };
+  async exportData() {
+    this.calls.push('exportData');
+    if (!this.exported) throw new ApiError(404, 'nothing to export yet: sync the ring first');
+    return this.exported;
   }
   async events() { this.calls.push('events'); return this.log; }
   async homeapi() { this.calls.push('homeapi'); return this.home; }

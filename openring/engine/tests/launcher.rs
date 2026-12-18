@@ -19,9 +19,14 @@ use tokio_tungstenite::tungstenite::Message;
 const SECRET: &str = "e2e-secret-e2e-secret-e2e-secret-0";
 
 fn start(data: &std::path::Path) -> (Child, Ready) {
+    start_with(data, &[])
+}
+
+fn start_with(data: &std::path::Path, env: &[(&str, &str)]) -> (Child, Ready) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_openring-engine"))
         .args(["--data", data.to_str().unwrap(), "--tz", "Europe/Paris"])
         .env("OPENRING_ENGINE_SECRET", SECRET)
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -161,6 +166,47 @@ async fn the_shell_contract_end_to_end() {
     assert!(child.wait().unwrap().success());
     assert_eq!(shell.await.unwrap(), 1, "one connect for one sync");
     assert!(dir.path().join("openring.sqlite").exists());
+}
+
+/// Stop the engine the way the shell does, and check it exits cleanly.
+fn stop(mut child: Child) {
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}
+
+#[tokio::test]
+async fn an_update_seals_the_key_an_earlier_version_left_plain() {
+    let dir = tempfile::tempdir().unwrap();
+    // What a version from before sealing left behind.
+    std::fs::write(dir.path().join("ring.key"), format!("{KEY_HEX}\n")).unwrap();
+    std::fs::write(dir.path().join("ring.json"), r#"{"address":"AA"}"#).unwrap();
+
+    let seal = "ab".repeat(32);
+    let (child, ready) = start_with(dir.path(), &[("OPENRING_ENGINE_SEAL", &seal)]);
+    let (status, ring) = http(ready.port, "GET", "/api/ring", None).await;
+    assert_eq!((status, ring["has_key"].clone()), (200, json!(true)));
+    assert!(!dir.path().join("ring.key").exists(), "no plain copy left");
+    assert!(dir.path().join("ring.key.sealed").exists());
+    stop(child);
+
+    // The next launch, with the same seal, still has the key.
+    let (child, ready) = start_with(dir.path(), &[("OPENRING_ENGINE_SEAL", &seal)]);
+    let (_, ring) = http(ready.port, "GET", "/api/ring", None).await;
+    assert_eq!(ring["has_key"], true);
+    stop(child);
+}
+
+#[test]
+fn refuses_a_malformed_seal() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_openring-engine"))
+        .args(["--data", dir.path().to_str().unwrap()])
+        .env("OPENRING_ENGINE_SECRET", SECRET)
+        .env("OPENRING_ENGINE_SEAL", "abcd")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("OPENRING_ENGINE_SEAL"));
 }
 
 #[test]

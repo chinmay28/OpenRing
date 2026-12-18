@@ -14,6 +14,7 @@ use openring_engine::gate::Gate;
 use openring_engine::launcher::{self, Ready};
 use openring_engine::link::RelayLink;
 use openring_engine::relay::Relay;
+use openring_engine::seal::Seal;
 use openring_engine::{api, version};
 
 /// How long a connect may take: the shell may have to wait for the ring to
@@ -57,8 +58,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let seal = match launcher::take_seal() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("openring-engine: {}: {e}", launcher::SEAL_ENV);
+            return ExitCode::from(2);
+        }
+    };
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match runtime.block_on(run(args, gate)) {
+    match runtime.block_on(run(args, gate, seal)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("openring-engine: {e}");
@@ -67,13 +75,18 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(args: Args, gate: Gate) -> Result<(), String> {
-    let data = DataDir::open(&args.data)
+async fn run(args: Args, gate: Gate, seal: Option<Seal>) -> Result<(), String> {
+    let mut data = DataDir::open(&args.data)
         .map_err(|e| format!("data directory {}: {e}", args.data.display()))?;
+    if let Some(seal) = seal {
+        data = data
+            .with_seal(seal)
+            .map_err(|e| format!("sealing the ring's key: {e}"))?;
+    }
     let relay = Relay::default();
     let link = Arc::new(RelayLink::new(relay.clone(), CONNECT_TIMEOUT));
     let engine = Engine::new(data, link, Some(relay));
-    engine.spawn_homeapi_loop();
+    engine.spawn_background();
 
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
         .await

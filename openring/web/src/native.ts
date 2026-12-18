@@ -8,6 +8,12 @@ export interface Native {
   openSetup(): void;
   /** The developer badge, full screen. */
   flashBadge(): void;
+  /**
+   * Share an export (`POST /api/data/export`'s `name`) through Android's
+   * share sheet. Absent in shells older than the feature: newer methods are
+   * always optional, so a page never breaks on an older shell.
+   */
+  shareExport?(name: string): void;
 }
 
 export function native(): Native | null {

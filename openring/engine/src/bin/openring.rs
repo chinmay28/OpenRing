@@ -90,7 +90,7 @@ fn main() -> ExitCode {
             scan_timeout: Duration::from_secs(scan_timeout),
         });
         let engine = Engine::new(data, link, None);
-        engine.spawn_homeapi_loop();
+        engine.spawn_background();
         let listener = tokio::net::TcpListener::bind((host.as_str(), port))
             .await
             .map_err(|e| format!("listening on {host}:{port}: {e}"))?;
