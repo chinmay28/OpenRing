@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { RingSummary, SyncStatus } from '../api.ts';
+import type { Features, RingSummary, SyncStatus } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { ago } from '../format.ts';
 import { phoneShell } from '../native.ts';
@@ -60,6 +60,10 @@ export function RingPage() {
         {r.configured && !r.has_key && <p className="note">The ring has no key yet: pair it in the app.</p>}
       </div>
       <Device ring={r} />
+      <Measurements ready={r.configured && r.has_key} />
+      <div className="card">
+        <div className="row"><span>Advanced: re-decode, factory reset</span><Link to="/ring/advanced">›</Link></div>
+      </div>
       {phoneShell() && (
         <button className="btn ghost" onClick={() => phoneShell()?.openSetup()}>Set up the ring again</button>
       )}
@@ -91,6 +95,51 @@ function Device(props: { ring: RingSummary }) {
         <Link to="/ring/events">{r.events.total} ›</Link>
       </div>
       <Row label="Connection" value={link} />
+    </div>
+  );
+}
+
+/** Plain words for what each measurement is for. */
+const WHY: Record<number, string> = {
+  2: 'Heart rate through the day, every few minutes.',
+  11: 'Step motion: what step counts will be built from.',
+  3: 'Heart rate during workouts; lets the ring detect them itself.',
+  4: 'Blood oxygen during the night.',
+  8: 'Resting heart rate.',
+  13: 'Pulse-wave samples for cardiovascular age.',
+};
+
+function Measurements(props: { ready: boolean }) {
+  const api = useApi();
+  const [cached] = useLoad(() => api.features(), []);
+  const [now, setNow] = useState<Features | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const features = now ?? (cached.state === 'ready' ? cached.data : null);
+  const run = (op: () => Promise<Features>) => {
+    setBusy(true);
+    setError(null);
+    op().then((f) => { setNow(f); setBusy(false); },
+      (e: unknown) => { setError(e instanceof Error ? e.message : String(e)); setBusy(false); });
+  };
+  return (
+    <div className="card">
+      <h2><span>Measurements on the ring</span>
+        {features?.read_unix != null && <span className="note">read {ago(features.read_unix)}</span>}</h2>
+      {features == null || features.read_unix == null ? (
+        <p className="sub">What the ring measures by itself. Read it from the ring to see and change it.</p>
+      ) : features.features.map((f) => (
+        <label className="switch" key={f.id}>
+          <span>{f.name}<br /><span className="note">{WHY[f.id] ?? ''}{f.on == null ? ' The ring didn’t say.' : ''}</span></span>
+          <input type="checkbox" role="switch" aria-label={f.name} checked={f.on === true}
+            disabled={busy || f.on == null}
+            onChange={(e) => run(() => api.setFeatures([{ id: f.id, on: e.target.checked }]))} />
+        </label>
+      ))}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="btn ghost" disabled={busy || !props.ready} onClick={() => run(() => api.readFeatures())}>
+        {busy ? 'Talking to the ring…' : 'Read from the ring'}
+      </button>
     </div>
   );
 }

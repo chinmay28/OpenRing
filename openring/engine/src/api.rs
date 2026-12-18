@@ -13,6 +13,12 @@
 //! | `GET /api/nights` | every dated night's summary, oldest first, and what data exists |
 //! | `GET /api/nights/{id}` | one night with its stages and series: 404 if unknown |
 //! | `GET /api/events` | the ring's events: the total, counts by kind, the newest 100 (newest first), each dated when the clock can |
+//! | `GET /api/activity` | activity by the quarter hour, workouts (newest first), and whether steps are counted |
+//! | `GET /api/ring/features` | the measurements as last read from the ring (`read_unix` null before the first read); never touches it |
+//! | `POST /api/ring/features/read` | read them from the ring: 200, 400 without a ring or key, 409 while busy, 502 if the ring fails |
+//! | `PATCH /api/ring/features` | switch measurements (`{"changes": [{"id", "on"}]}`) and read them back; statuses as the read, 400 for anything but a capture feature |
+//! | `POST /api/ring/factory-reset` | wipe the ring (`{"confirm": serial or its last four}`): 204, 400 unless confirmed, 409, 502 |
+//! | `POST /api/data/redecode` | decode stored events again: 200 `{decoded, total}`, 400 before the first sync, 409 while the ring is busy |
 //! | `POST /api/data/export` | copy the database for the owner: 200 `{name, bytes}`, 404 before the first sync |
 //! | `GET /api/data/export/{name}` | that copy, as a download: 404 unless it is the current export |
 //! | `GET /api/live/hr` | Server-Sent Events: `status`, then `beat`s; the stream stops when the last listener leaves |
@@ -44,13 +50,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::data::{parse_key, RingConfig};
-use crate::engine::{Engine, HomeApiError};
+use crate::engine::{Engine, HomeApiError, RingOpError};
 use crate::gate::{Caller, Gate, SESSION_COOKIE};
 use crate::homeapi::{self, RestoreError};
 use crate::live::LiveEvent;
 use crate::nights::{Available, Summary};
 use crate::pair::PairError;
 use crate::relay::Relay;
+use crate::ringops::Change;
 use crate::version;
 use crate::web;
 
@@ -69,6 +76,11 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/nights", get(nights))
         .route("/api/nights/{id}", get(night))
         .route("/api/events", get(events))
+        .route("/api/activity", get(activity))
+        .route("/api/ring/features", get(features).patch(set_features))
+        .route("/api/ring/features/read", post(read_features))
+        .route("/api/ring/factory-reset", post(factory_reset))
+        .route("/api/data/redecode", post(redecode))
         .route("/api/data/export", post(export))
         .route("/api/data/export/{name}", get(export_file))
         .route("/api/live/hr", get(live_hr))
@@ -171,6 +183,81 @@ async fn events(State(s): State<AppState>) -> Response {
     match s.engine.events().await {
         Ok(log) => Json(&*log).into_response(),
         Err(e) => internal(e),
+    }
+}
+
+async fn activity(State(s): State<AppState>) -> Response {
+    match s.engine.activity().await {
+        Ok(a) => Json(&*a).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+fn ring_op_error(e: RingOpError) -> Response {
+    match e {
+        RingOpError::NoRing | RingOpError::NoKey | RingOpError::Invalid(_) => {
+            error(StatusCode::BAD_REQUEST, e.to_string())
+        }
+        RingOpError::Busy => error(StatusCode::CONFLICT, e.to_string()),
+        RingOpError::Link(_) => error(StatusCode::BAD_GATEWAY, e.to_string()),
+        RingOpError::Io(_) | RingOpError::Engine(_) => internal(e),
+    }
+}
+
+async fn features(State(s): State<AppState>) -> Response {
+    match s.engine.cached_features() {
+        Ok(f) => Json(f).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+async fn read_features(State(s): State<AppState>) -> Response {
+    match s.engine.read_features().await {
+        Ok(f) => Json(f).into_response(),
+        Err(e) => ring_op_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct FeatureChanges {
+    changes: Vec<Change>,
+}
+
+async fn set_features(State(s): State<AppState>, body: Bytes) -> Response {
+    let Ok(req) = serde_json::from_slice::<FeatureChanges>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "expected {\"changes\": [{\"id\": …, \"on\": …}]}",
+        );
+    };
+    match s.engine.set_features(&req.changes).await {
+        Ok(f) => Json(f).into_response(),
+        Err(e) => ring_op_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResetRequest {
+    confirm: String,
+}
+
+async fn factory_reset(State(s): State<AppState>, body: Bytes) -> Response {
+    let Ok(req) = serde_json::from_slice::<ResetRequest>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "expected {\"confirm\": \"<the ring's serial>\"}",
+        );
+    };
+    match s.engine.factory_reset(&req.confirm).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => ring_op_error(e),
+    }
+}
+
+async fn redecode(State(s): State<AppState>) -> Response {
+    match s.engine.redecode().await {
+        Ok((decoded, total)) => Json(json!({ "decoded": decoded, "total": total })).into_response(),
+        Err(e) => ring_op_error(e),
     }
 }
 

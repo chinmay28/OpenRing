@@ -201,6 +201,18 @@ impl Relay {
     pub fn disconnect(&self) {
         let _ = self.inner.send(ToShell::Disconnect);
     }
+
+    /// Drop the ring's connection and wait, up to `timeout`, for the shell to
+    /// say it is down. Without the wait, a connect right after would find
+    /// the link still "connected", and lose it to the late disconnect.
+    pub async fn disconnect_and_wait(&self, timeout: Duration) {
+        let mut status = self.watch();
+        if self.inner.send(ToShell::Disconnect).is_err() {
+            return;
+        }
+        let _ = tokio::time::timeout(timeout, status.wait_for(|s| s.ring != LinkState::Connected))
+            .await;
+    }
 }
 
 impl Inner {

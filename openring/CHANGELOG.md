@@ -5,6 +5,21 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- Activity: a new tab with active and light time by the hour, active
+  calories (by the weight in the ring's profile), and workouts: the ones the
+  ring detects itself (with exercise heart rate on) and sustained effort
+  found from movement, each named as what it looks like (run, walk,
+  strength…), a guess said as one. Steps aren't counted yet: nothing upstream
+  reads the ring's step events, which are kept for when it can.
+- Ring: the measurements the ring takes (daytime and exercise heart rate,
+  steps, SpO2, …), read and switched from the app; Advanced: re-decode by
+  hand, and a factory reset confirmed by the ring's serial. API level 5.
+- Settings: temperature in °C or °F.
+- Notifications when the ring's battery falls to 20 %, 10 % and 5 % (once
+  each, checked after every sync; charging re-arms them).
+- Fixed: a ring operation right after another could lose its connection to
+  the first one's late disconnect.
+
 - Server mode: `openring serve` keeps its token (`openring token`), and the
   app's first screen can use a server instead of a ring: the phone shows the
   server's pages and runs nothing. Settings switches between the two in one

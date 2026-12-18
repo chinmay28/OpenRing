@@ -3,6 +3,7 @@ import type { Night, NightList } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
 import { clock, duration, nightTitle, num, percent, signed, versus } from '../format.ts';
+import { temp, tempDelta, tempLabel } from '../units.ts';
 import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 
 /** `/` is the latest night, `/night/:id` any other. */
@@ -77,7 +78,7 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
       )}
       {n.series.temperature.points.length > 0 && (
         <div className="card">
-          <h2><span>Skin temperature</span><span>{n.temperature_deviation != null ? `${signed(n.temperature_deviation)} °C vs usual` : `${num(n.temperature, 1)} °C`}</span></h2>
+          <h2><span>Skin temperature</span><span>{n.temperature_deviation != null ? `${signed(tempDelta(n.temperature_deviation))} ${tempLabel()} vs usual` : `${num(n.temperature == null ? null : temp(n.temperature), 1)} ${tempLabel()}`}</span></h2>
           <TimeChart from={n.start_unix} to={n.end_unix} height={70}
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
@@ -127,8 +128,8 @@ function Tiles(props: { night: Night }) {
       <Tile label="Average HRV" value={num(n.hrv_average)} unit="ms"
         {...(hrv ? { note: `${signed(hrv.delta, 0)} vs usual`, good: hrv.higher } : {})} />
       <Tile label="Efficiency" value={percent(n.efficiency)} />
-      <Tile label="Temperature" value={signed(n.temperature_deviation)} unit="°C"
-        {...(n.temperature_deviation == null && n.temperature != null ? { note: `${num(n.temperature, 1)} °C, no baseline yet` } : {})} />
+      <Tile label="Temperature" value={signed(n.temperature_deviation == null ? null : tempDelta(n.temperature_deviation))} unit={tempLabel()}
+        {...(n.temperature_deviation == null && n.temperature != null ? { note: `${num(temp(n.temperature), 1)} ${tempLabel()}, no baseline yet` } : {})} />
       {n.spo2_average != null && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}
       <Tile label="Time in bed" value={duration(n.time_in_bed_s)} />
     </div>

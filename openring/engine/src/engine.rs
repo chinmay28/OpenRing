@@ -20,6 +20,7 @@ use crate::live::{self, Limits, LiveHub, LiveState, Session, Subscription};
 use crate::nights::Timeline;
 use crate::pair::{self, PairError, PairReport};
 use crate::relay::Relay;
+use crate::ringops::{self, Change, Features};
 use crate::sync::{self, Phase, SyncError, SyncReport};
 
 #[derive(Clone)]
@@ -161,6 +162,107 @@ impl Engine {
         result
     }
 
+    /// The measurements as last read from the ring (never touches it).
+    pub fn cached_features(&self) -> std::io::Result<Features> {
+        Ok(self
+            .inner
+            .data
+            .read_json::<Features>(FEATURES_FILE)?
+            .unwrap_or_default())
+    }
+
+    /// Read the measurements from the ring, and keep them for next time.
+    pub async fn read_features(&self) -> Result<Features, RingOpError> {
+        let (_busy, client) = self.connect().await?;
+        let features = ringops::read(&client, crate::sync::unix_now() as i64).await;
+        client.transport().close().await;
+        self.inner.data.write_json(FEATURES_FILE, &features)?;
+        Ok(features)
+    }
+
+    /// Switch measurements on or off, then read them all back.
+    pub async fn set_features(&self, changes: &[Change]) -> Result<Features, RingOpError> {
+        let changes = ringops::validate(changes).map_err(RingOpError::Invalid)?;
+        let (_busy, client) = self.connect().await?;
+        let result = ringops::write(&client, &changes, crate::sync::unix_now() as i64).await;
+        client.transport().close().await;
+        let features = result?;
+        self.inner.data.write_json(FEATURES_FILE, &features)?;
+        Ok(features)
+    }
+
+    /// Wipe the ring, if `confirm` is its serial (or the serial's last four).
+    /// The key on file is kept: pairing the reset ring installs it again.
+    pub async fn factory_reset(&self, confirm: &str) -> Result<(), RingOpError> {
+        let serial = self
+            .ring_summary()?
+            .device
+            .map(|d| d.serial)
+            .ok_or_else(|| {
+                RingOpError::Invalid("sync the ring once first: its serial confirms a reset".into())
+            })?;
+        if !ringops::confirms(confirm, &serial) {
+            return Err(RingOpError::Invalid(format!(
+                "type the ring's serial ({serial}) to confirm"
+            )));
+        }
+        let (_busy, client) = self.connect().await?;
+        let result = ringops::factory_reset(&client).await;
+        client.transport().close().await;
+        self.inner.data.remove_json(FEATURES_FILE)?;
+        Ok(result?)
+    }
+
+    /// Decode every stored event again with this build's decoders (as
+    /// upstream's `oura redecode`). Holds the ring meanwhile.
+    /// `(decoded, total)` rows.
+    pub async fn redecode(&self) -> Result<(usize, usize), RingOpError> {
+        let _busy = self
+            .inner
+            .ring_busy
+            .try_lock()
+            .map_err(|_| RingOpError::Busy)?;
+        let db = self.inner.data.db_path();
+        if !db.exists() {
+            return Err(RingOpError::Invalid(
+                "nothing stored yet: sync the ring first".into(),
+            ));
+        }
+        blocking_io(move || {
+            Store::open(&db)
+                .and_then(|s| s.redecode())
+                .map_err(std::io::Error::other)
+        })
+        .await
+        .map_err(RingOpError::Engine)
+    }
+
+    /// The ring, open and authenticated, held against syncs and live streams.
+    async fn connect(
+        &self,
+    ) -> Result<
+        (
+            tokio::sync::MutexGuard<'_, ()>,
+            OuraClient<crate::link::Opened>,
+        ),
+        RingOpError,
+    > {
+        let inner = &self.inner;
+        let ring = inner.data.ring()?.ok_or(RingOpError::NoRing)?;
+        let key = inner.data.key()?.ok_or(RingOpError::NoKey)?;
+        let busy = inner.ring_busy.try_lock().map_err(|_| RingOpError::Busy)?;
+        let conn = inner.link.open(&ring).await?;
+        let client = match inner.quiet {
+            Some(q) => OuraClient::new(conn).with_quiet(q),
+            None => OuraClient::new(conn),
+        };
+        if let Err(e) = client.authenticate(&key).await {
+            client.transport().close().await;
+            return Err(e.into());
+        }
+        Ok((busy, client))
+    }
+
     /// The nights in the database, recomputed only when it has changed.
     pub async fn nights(&self) -> Result<Arc<Timeline>, String> {
         let inner = self.inner.clone();
@@ -174,6 +276,15 @@ impl Engine {
     pub async fn events(&self) -> Result<Arc<crate::events::EventLog>, String> {
         let inner = self.inner.clone();
         tokio::task::spawn_blocking(move || inner.analysis.events(&inner.data.db_path()))
+            .await
+            .map_err(|e| format!("analysis thread: {e}"))?
+    }
+
+    /// Activity: totals by the quarter hour and workouts, recomputed only
+    /// when the database has changed.
+    pub async fn activity(&self) -> Result<Arc<crate::activity::Activity>, String> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || inner.analysis.activity(&inner.data.db_path()))
             .await
             .map_err(|e| format!("analysis thread: {e}"))?
     }
@@ -478,6 +589,28 @@ pub struct HomeApiStatus {
     pub last_success_unix: Option<i64>,
     pub last_error: Option<String>,
     pub last_report: Option<homeapi::PushReport>,
+}
+
+/// The measurements' cache in the data directory.
+pub const FEATURES_FILE: &str = "features.json";
+
+/// Why something asked of the ring itself didn't happen.
+#[derive(Debug, thiserror::Error)]
+pub enum RingOpError {
+    #[error("no ring set up yet")]
+    NoRing,
+    #[error("no auth key for the ring yet")]
+    NoKey,
+    #[error("the ring is busy (a sync or a live stream is using it)")]
+    Busy,
+    #[error("{0}")]
+    Invalid(String),
+    #[error("ring: {0}")]
+    Link(#[from] oura_link::Error),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Engine(String),
 }
 
 #[derive(Debug, thiserror::Error)]

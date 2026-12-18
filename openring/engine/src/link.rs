@@ -63,6 +63,9 @@ impl Transport for Opened {
     }
 }
 
+/// How long closing waits for the shell to report the ring's link down.
+const DISCONNECT_WAIT: Duration = Duration::from_secs(3);
+
 /// The ring through the Android shell.
 pub struct RelayLink {
     relay: Relay,
@@ -122,7 +125,7 @@ impl Transport for RelayConnection {
 #[async_trait]
 impl Connection for RelayConnection {
     async fn close(&self) {
-        self.relay.disconnect();
+        self.relay.disconnect_and_wait(DISCONNECT_WAIT).await;
     }
 }
 
@@ -178,6 +181,26 @@ pub mod ble {
 mod tests {
     use super::*;
     use crate::fake::{FakeShell, Script};
+
+    /// Closing waits for the link to go down, so opening again at once gets
+    /// a fresh link, not the old one a moment before it drops.
+    #[tokio::test]
+    async fn reopening_right_after_a_close_gets_a_live_link() {
+        let relay = Relay::default();
+        let link = RelayLink::new(relay.clone(), Duration::from_secs(1));
+        let script = Script::new();
+        script.on("0c00", &["0d03480000"]);
+        let _shell = FakeShell::attach(&relay, script);
+        let ring = RingConfig {
+            address: Some("AA".into()),
+            name: None,
+        };
+        for _ in 0..20 {
+            let opened = link.open(&ring).await.unwrap();
+            opened.write(&[0x0c, 0x00]).await.unwrap();
+            opened.close().await;
+        }
+    }
 
     #[tokio::test]
     async fn relay_link_opens_by_address_and_closes_the_ring() {

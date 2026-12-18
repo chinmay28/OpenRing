@@ -519,7 +519,7 @@ fn bucket(points: &[Point], f: impl Fn(&mut [f64]) -> f64) -> Series {
     }
 }
 
-fn numbers<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = f64> + 'a {
+pub(crate) fn numbers<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = f64> + 'a {
     v.get(key)
         .and_then(Value::as_array)
         .into_iter()
@@ -527,7 +527,7 @@ fn numbers<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = f64> + 'a {
         .filter_map(Value::as_f64)
 }
 
-fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     let (sum, n) = values.fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
     (n > 0).then(|| sum / n as f64)
 }

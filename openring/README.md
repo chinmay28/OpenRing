@@ -61,6 +61,10 @@ one tap. API:
 | `GET /api/nights`, `GET /api/nights/{id}` | nights with their series and stages, and what is available |
 | `GET /api/events` | the ring's events: counts by kind and the newest 100 |
 | `GET /api/live/hr` | live heart rate (server-sent events) |
+| `GET /api/activity` | activity by the quarter hour, workouts, whether steps are counted |
+| `GET`/`PATCH /api/ring/features`, `POST /api/ring/features/read` | the ring's measurements: as last read, switched, read now |
+| `POST /api/ring/factory-reset` | wipe the ring (its serial typed back to confirm) |
+| `POST /api/data/redecode` | decode stored events again |
 | `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
 | `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
 | `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |
@@ -71,8 +75,9 @@ one tap. API:
 
 ## The web client
 
-`web/` (Vite, React, TypeScript) is the dashboard: Night, Trends, Live, Ring
-and Settings. A release engine embeds `web/dist`; build the web first.
+`web/` (Vite, React, TypeScript) is the dashboard: Night, Activity, Trends,
+Live, Ring (with its measurements and Advanced: re-decode, factory reset) and
+Settings. A release engine embeds `web/dist`; build the web first.
 
 ```bash
 cd openring/web

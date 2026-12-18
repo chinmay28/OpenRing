@@ -3,7 +3,9 @@ import { act, cleanup as cleanupNative, render, screen, waitFor, within } from '
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
-import { FakeApi, T0, night, summary, syncIdle } from '../test/fake.ts';
+import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
+import { byDay, dayKey, workoutName } from './activity.tsx';
+import { temp, tempDelta } from '../units.ts';
 import { lastDays, meanOf } from './trends.tsx';
 import { keepRecent } from './live.tsx';
 import { syncText } from './ring.tsx';
@@ -357,5 +359,121 @@ describe('navigation', () => {
     const nav = screen.getByRole('navigation');
     expect(within(nav).getByText('Night').closest('a')).toHaveClass('on');
     expect(within(nav).getByText('Trends').closest('a')).not.toHaveClass('on');
+  });
+});
+
+describe('Activity', () => {
+  it('adds quarter hours up into calendar days', () => {
+    const days = byDay(activity().buckets);
+    expect(days).toHaveLength(1);
+    const d = days[0]!;
+    expect(d.key).toBe('2025-12-02');
+    expect(d.moderate_s + d.vigorous_s).toBe(1800);
+    expect(d.light_s).toBe(8 * 300);
+    expect(d.kcal).toBe(200);
+    expect(d.hours[8]).toBe(1200);
+    expect(d.hours[9]).toBe(600);
+    expect(dayKey(T0)).toBe('2025-12-01');
+  });
+
+  it('names workouts as the guesses they are', () => {
+    const [run, walk] = activity().sessions;
+    expect(workoutName(run!)).toBe('Run');
+    expect(workoutName(walk!)).toBe('Walk');
+  });
+
+  it('shows the day, its workouts, and why steps are missing', async () => {
+    show(new FakeApi(), '/activity');
+    expect(await screen.findByText('Tue 2 Dec')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Activity by hour' })).toBeInTheDocument();
+    expect(screen.getByText('30m', { selector: 'b' })).toBeInTheDocument();
+    expect(screen.getByText('Run')).toBeInTheDocument();
+    expect(screen.getByText('Walk')).toBeInTheDocument();
+    expect(screen.getByText(/detected by the ring/)).toBeInTheDocument();
+    expect(screen.getByText(/found from movement/)).toBeInTheDocument();
+    expect(screen.getByText(/12 stored, kept for when it can/)).toBeInTheDocument();
+  });
+
+  it('steps between days', async () => {
+    const api = new FakeApi();
+    const next = activity().buckets.map((b) => ({ ...b, start: b.start + 86_400 }));
+    api.act = activity({ buckets: [...activity().buckets, ...next] });
+    show(api, '/activity');
+    expect(await screen.findByText('Wed 3 Dec')).toBeInTheDocument();
+    expect(screen.getByText('None this day.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Earlier day' }));
+    expect(screen.getByText('Tue 2 Dec')).toBeInTheDocument();
+    expect(screen.getByText('Run')).toBeInTheDocument();
+  });
+
+  it('says what it needs when there is nothing yet', async () => {
+    const api = new FakeApi();
+    api.act = activity({ buckets: [], sessions: [], steps: { counted: false, stored_events: 0 } });
+    show(api, '/activity');
+    expect(await screen.findByText(/No activity yet/)).toBeInTheDocument();
+  });
+});
+
+describe('Ring measurements and Advanced', () => {
+  it('reads the measurements from the ring, then switches one', async () => {
+    const api = new FakeApi();
+    show(api, '/ring');
+    await userEvent.click(await screen.findByRole('button', { name: 'Read from the ring' }));
+    const spo2 = await screen.findByRole('switch', { name: 'Blood oxygen (SpO2)' });
+    expect(spo2).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Resting heart rate' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('switch', { name: 'Exercise heart rate' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Exercise heart rate' })).toBeChecked());
+    expect(api.calls).toContain('setFeatures 3=true');
+  });
+
+  it('re-decodes on request', async () => {
+    const api = new FakeApi();
+    show(api, '/ring/advanced');
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-decode' }));
+    expect(await screen.findByText('Decoded 838 of 840 events again.')).toBeInTheDocument();
+  });
+
+  it('resets the ring only with its serial typed back', async () => {
+    const api = new FakeApi();
+    show(api, '/ring/advanced');
+    const input = await screen.findByLabelText(/Type the ring's serial \(RNGTEST1\)/);
+    const reset = screen.getByRole('button', { name: 'Reset the ring' });
+    expect(reset).toBeDisabled();
+    await userEvent.type(input, 'nope');
+    await userEvent.click(reset);
+    expect(await screen.findByRole('alert')).toHaveTextContent('RNGTEST1');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'est1');
+    await userEvent.click(reset);
+    expect(await screen.findByText(/told to reset/)).toBeInTheDocument();
+    expect(api.resets).toEqual(['nope', 'est1']);
+  });
+
+  it('needs a sync before a reset', async () => {
+    const api = new FakeApi();
+    api.ringState = { ...api.ringState, device: null };
+    show(api, '/ring/advanced');
+    expect(await screen.findByText(/Sync the ring once first/)).toBeInTheDocument();
+  });
+});
+
+describe('Units', () => {
+  it('converts temperatures and their differences', () => {
+    expect(temp(37, 'F')).toBeCloseTo(98.6);
+    expect(tempDelta(0.5, 'F')).toBeCloseTo(0.9);
+    expect(temp(37, 'C')).toBe(37);
+  });
+
+  it('switches the night to Fahrenheit', async () => {
+    try {
+      show(new FakeApi(), '/settings');
+      await userEvent.click(await screen.findByRole('tab', { name: '°F' }));
+      cleanupNative();
+      show(new FakeApi(), '/');
+      expect(await screen.findByText('+0.5 °F vs usual')).toBeInTheDocument();
+    } finally {
+      localStorage.clear();
+    }
   });
 });

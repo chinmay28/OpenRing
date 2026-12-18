@@ -4,9 +4,11 @@ import type { Api } from './api.ts';
 import { native } from './native.ts';
 import { NightPage } from './pages/night.tsx';
 import { TrendsPage } from './pages/trends.tsx';
+import { ActivityPage } from './pages/activity.tsx';
 import { LivePage } from './pages/live.tsx';
 import { RingPage } from './pages/ring.tsx';
 import { EventsPage } from './pages/events.tsx';
+import { AdvancedPage } from './pages/advanced.tsx';
 import { SettingsPage } from './pages/settings.tsx';
 
 const ApiContext = createContext<Api | null>(null);
@@ -47,6 +49,7 @@ export function Pending(props: { loaded: Loaded<unknown> }) {
 
 const ICONS: Record<string, ReactNode> = {
   night: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
+  activity: <><circle cx="14" cy="4.5" r="1.8" /><path d="M7 21l3.5-6.5 3 2.5v4.5M9 10.5l3-2.5 3 3 3.5 1M10.5 14.5L12 8" /></>,
   trends: <><path d="M3 17l5-5 4 3 8-8" /><path d="M15 7h5v5" /></>,
   live: <path d="M3 12h4l2-5 4 10 2-5h6" />,
   ring: <><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="3.5" /></>,
@@ -55,6 +58,7 @@ const ICONS: Record<string, ReactNode> = {
 
 const TABS: [path: string, key: string, label: string][] = [
   ['/', 'night', 'Night'],
+  ['/activity', 'activity', 'Activity'],
   ['/trends', 'trends', 'Trends'],
   ['/live', 'live', 'Live'],
   ['/ring', 'ring', 'Ring'],
@@ -98,10 +102,12 @@ export function App(props: { api: Api }) {
         <Routes>
           <Route path="/" element={<NightPage />} />
           <Route path="/night/:id" element={<NightPage />} />
+          <Route path="/activity" element={<ActivityPage />} />
           <Route path="/trends" element={<TrendsPage />} />
           <Route path="/live" element={<LivePage />} />
           <Route path="/ring" element={<RingPage />} />
           <Route path="/ring/events" element={<EventsPage />} />
+          <Route path="/ring/advanced" element={<AdvancedPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Page title="Not found"><p className="sub">Nothing here.</p></Page>} />
         </Routes>
