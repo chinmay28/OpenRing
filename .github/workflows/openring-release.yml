@@ -42,6 +42,11 @@ on:
 permissions:
   contents: write
 
+env:
+  # This repository is a fork of upstream's, and `gh` resolves a fork's
+  # releases in the parent unless told otherwise ("release not found").
+  GH_REPO: ${{ github.repository }}
+
 jobs:
   gate:
     name: Is this a release?
