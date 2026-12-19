@@ -37,20 +37,27 @@ export function scoreColor(score: number): string {
   return score >= 85 ? 'var(--rem)' : score >= 70 ? 'var(--primary)' : score >= 60 ? 'var(--warm)' : 'var(--heart)';
 }
 
-function Row(props: { c: Contributor }) {
+/**
+ * One contributor: its name, how it rates and a bar. Its value is said too,
+ * unless the page already shows it (`shown`): then only the rating.
+ */
+function Row(props: { c: Contributor; shown: boolean }) {
   const { c } = props;
   const meta = CONTRIBUTORS[c.key] ?? { label: c.key, show: (v: number) => num(v, 2) };
+  const said = c.value == null || c.score == null
+    ? 'not yet'
+    : props.shown ? scoreWord(c.score) : `${scoreWord(c.score)} · ${meta.show(c.value)}`;
   return (
     <div className="contrib" role="listitem">
       <span>{meta.label}</span>
       <i><b style={c.score == null ? {} : { width: `${c.score}%`, background: scoreColor(c.score) }} /></i>
-      <em>{c.value == null ? 'not yet' : meta.show(c.value)}</em>
+      <em>{said}</em>
     </div>
   );
 }
 
-/** A score with its contributors, folded until opened. */
-export function ScoreCard(props: { title: string; score: Score; note?: string }) {
+/** A score with its contributors, folded until opened. `shown`: the contributors whose values the page already shows. */
+export function ScoreCard(props: { title: string; score: Score; note?: string; shown?: ReadonlySet<string> }) {
   const { score } = props;
   return (
     <details className="card score">
@@ -62,10 +69,10 @@ export function ScoreCard(props: { title: string; score: Score; note?: string })
         </span>
       </summary>
       <div role="list" aria-label={`${props.title} contributors`}>
-        {score.contributors.map((c) => <Row key={c.key} c={c} />)}
+        {score.contributors.map((c) => <Row key={c.key} c={c} shown={props.shown?.has(c.key) ?? false} />)}
       </div>
       {score.provisional && (
-        <p className="note">Provisional: some parts have no data yet, or your baselines are still forming (two weeks of nights). The rest are weighted up.</p>
+        <p className="note">Provisional: some parts have no data yet, or your baselines are still forming (two weeks of nights).</p>
       )}
       {props.note && <p className="note">{props.note}</p>}
     </details>

@@ -195,6 +195,50 @@ export interface Activity {
 
 /** `GET /api/body`: weights over time. */
 export interface Weight { time: number; kg: number }
+/** A 15-minute slot's state: heart rate above usual and HRV below push it up. */
+export type StressState = 'stressed' | 'engaged' | 'relaxed' | 'restored';
+
+export interface StressSlot { start: number; state: StressState; z: number; hr: number; rmssd: number }
+
+export interface StressDay {
+  /** Local date, `YYYY-MM-DD`; `start` is its midnight. */
+  date: string;
+  start: number;
+  stressed_s: number;
+  engaged_s: number;
+  relaxed_s: number;
+  restored_s: number;
+  measured_s: number;
+  /** Null under an hour measured. */
+  summary: 'stressful' | 'normal' | 'restored' | null;
+  /** 0–1: the night that ended this day. */
+  sleep_recovery: number | null;
+  slots: StressSlot[];
+}
+
+export type ResilienceLevel = 'limited' | 'adequate' | 'solid' | 'strong' | 'exceptional';
+
+export interface Resilience {
+  level: ResilienceLevel;
+  index: number;
+  days: number;
+  sleep_recovery: number;
+  daytime_recovery: number | null;
+  stress_load: number | null;
+  provisional: boolean;
+}
+
+/** `GET /api/stress` (`engine/src/stress.rs`): Open Ring's own, from daytime heart rate and HRV. */
+export interface Stress {
+  /** Oldest first. */
+  days: StressDay[];
+  resilience: Resilience | null;
+  baseline: { hr: number; rmssd: number; slots: number } | null;
+  missing: 'no_daytime_hr' | 'baseline' | null;
+  slots: number;
+  slots_needed: number;
+}
+
 /** `GET /api/vo2max` (`engine/src/vo2max.rs`), ml/kg/min. */
 export interface Vo2Reading { time: number; value: number }
 export interface Vo2Max {
@@ -292,7 +336,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 10;
+export const API_LEVEL = 11;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -312,6 +356,7 @@ export interface Api {
   activity(): Promise<Activity>;
   body(): Promise<Body>;
   vo2max(): Promise<Vo2Max>;
+  stress(): Promise<Stress>;
   features(): Promise<Features>;
   readFeatures(): Promise<Features>;
   setFeatures(changes: { id: number; on: boolean }[]): Promise<Features>;
@@ -360,6 +405,7 @@ export function httpApi(
     activity: () => call('GET', '/api/activity'),
     body: () => call('GET', '/api/body'),
     vo2max: () => call('GET', '/api/vo2max'),
+    stress: () => call('GET', '/api/stress'),
     features: () => call('GET', '/api/ring/features'),
     readFeatures: () => call('POST', '/api/ring/features/read'),
     setFeatures: (changes) => call('PATCH', '/api/ring/features', { changes }),

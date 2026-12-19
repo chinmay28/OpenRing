@@ -347,6 +347,16 @@ impl Engine {
         ))
     }
 
+    /// Daytime stress and recovery, and resilience over two weeks.
+    pub async fn stress(&self) -> Result<Arc<crate::stress::Stress>, String> {
+        // The nights' stages feed the scores that sleep recovery reads.
+        self.nights().await?;
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || inner.analysis.stress(&inner.data.db_path()))
+            .await
+            .map_err(|e| format!("analysis thread: {e}"))?
+    }
+
     /// What Health Connect sent, beyond steps.
     pub fn health(&self) -> std::io::Result<crate::health::HealthData> {
         Ok(self

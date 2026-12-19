@@ -3,7 +3,7 @@ import { act, cleanup as cleanupNative, render, screen, waitFor, within } from '
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
-import { FakeApi, T0, activity, night, summary, syncIdle } from '../test/fake.ts';
+import { FakeApi, T0, activity, night, stressFixture, summary, syncIdle } from '../test/fake.ts';
 import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
 import { lastDays, meanOf, recentWeights, stageMix } from './trends.tsx';
@@ -30,7 +30,7 @@ describe('Night', () => {
     expect(document.querySelector('.big')).toHaveTextContent('7h 30m');
     expect(screen.getByRole('img', { name: 'Sleep stages' })).toBeInTheDocument();
     // 48 against a usual 50: lower resting heart rate reads as good.
-    const tile = screen.getByText('Lowest heart rate').closest('.tile') as HTMLElement;
+    const tile = screen.getByText('Lowest HR').closest('.tile') as HTMLElement;
     expect(within(tile).getByText('−2 vs usual')).toHaveClass('up');
     expect(screen.getByLabelText('Earlier night')).toHaveAttribute('href', `/night/${T0 + 86_400}`);
     expect(screen.queryByLabelText('Later night')).toBeNull();
@@ -49,11 +49,15 @@ describe('Night', () => {
     const list = await screen.findByRole('list', { name: 'Time in each stage' });
     const deep = within(list).getAllByRole('listitem')[0]!;
     expect(deep).toHaveTextContent('Deep2h 00m25%');
-    expect(screen.getByText("The ring's own sleep stages.", { exact: false })).toBeInTheDocument();
-    const rem = screen.getByText('First REM after').closest('.tile') as HTMLElement;
-    expect(rem).toHaveTextContent('2h 00m');
-    expect(screen.getByText('Longest deep sleep')).toBeInTheDocument();
-    expect(screen.getByText('Woke up').closest('.tile')).toHaveTextContent('0times');
+    expect(within(list).getAllByRole('listitem')[3]).toHaveTextContent(/^Awake0m$/);
+    expect(screen.getByText('from the ring')).toBeInTheDocument();
+    const facts = document.querySelector('dl.facts') as HTMLElement;
+    expect(within(facts).getByText('First REM after').parentElement).toHaveTextContent('2h 00m');
+    expect(within(facts).getByText('Woke up').parentElement).toHaveTextContent('0 times');
+    expect(within(facts).getByText('Efficiency').parentElement).toHaveTextContent('100%');
+    // The header holds time in bed; no tile repeats it.
+    expect(document.querySelector('.card .sub')).toHaveTextContent('asleep · 8h 00m in bed');
+    expect(screen.queryByText('Time in bed')).toBeNull();
   });
 
   it('shows the scores and what made them', async () => {
@@ -64,10 +68,14 @@ describe('Night', () => {
     await userEvent.click(screen.getByText('Sleep'));
     const sleep = screen.getByRole('list', { name: 'Sleep contributors' });
     expect(within(sleep).getAllByRole('listitem')).toHaveLength(7);
-    expect(within(sleep).getByText('7h 30m')).toBeInTheDocument();
+    // Values the page shows elsewhere are rated, not repeated; the rest say both.
+    expect(within(sleep).getByText('Total sleep').parentElement).toHaveTextContent(/^Total sleepOptimal$/);
+    expect(within(sleep).queryByText('7h 30m')).toBeNull();
+    expect(within(sleep).getByText('Timing').parentElement).toHaveTextContent('Fair · midpoint 2h 48m from 3:00');
     const readiness = screen.getByRole('list', { name: 'Readiness contributors', hidden: true });
     expect(within(readiness).getAllByText('not yet', { exact: true })).toHaveLength(2);
-    expect(within(readiness).getByText('−2 bpm vs usual')).toBeInTheDocument();
+    expect(within(readiness).getByText('Resting heart rate').parentElement).toHaveTextContent(/^Resting heart rateOptimal$/);
+    expect(within(readiness).getByText('Sleep balance').parentElement).toHaveTextContent('Good · 7h 00m a night');
     expect(screen.getByText(/Open Ring's own scores/)).toBeInTheDocument();
   });
 
@@ -87,8 +95,8 @@ describe('Night', () => {
     expect(card).toHaveTextContent('96.5% average');
     expect(within(card).getByText('Lowest').closest('.tile')).toHaveTextContent('89.4%');
     expect(within(card).getByText('Under 90%').closest('.tile')).toHaveTextContent('0.4%');
-    expect(within(card).getByText('Few breathing dips')).toBeInTheDocument();
-    expect(within(card).getByText(/light ratios/)).toBeInTheDocument();
+    expect(within(card).getByText('Dips').closest('.tile')).toHaveTextContent('1.2/hfew');
+    expect(within(card).getByText(/light ratios: an estimate/)).toBeInTheDocument();
     expect(within(card).getByText(/can't diagnose sleep apnea/)).toBeInTheDocument();
   });
 
@@ -110,7 +118,8 @@ describe('Night', () => {
     const last = api.list.nights[2]!;
     api.details.set(last.id, night(last, { stages: { ...night(last).stages!, source: 'estimated' } }));
     show(api);
-    expect(await screen.findByText(/Estimated by Open Ring/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sleep stages are estimated by Open Ring/)).toBeInTheDocument();
+    expect(screen.getByText('estimated')).toHaveClass('tag');
   });
 
   it('says why a night has no stages', async () => {
@@ -141,9 +150,9 @@ describe('Night', () => {
     }
   });
 
-  it('shares stages of the time asleep, awake of the time in bed', () => {
+  it('shares the sleep stages of the time asleep; awake has no share', () => {
     const s = { ...night(summary(0)).stages!, deep_s: 3600, light_s: 3600, rem_s: 0, awake_s: 2400, total_sleep_s: 7200 };
-    expect(stageShares(s).map((x) => Math.round(x.share * 100))).toEqual([50, 50, 0, 25]);
+    expect(stageShares(s).map((x) => x.share == null ? null : Math.round(x.share * 100))).toEqual([50, 50, 0, null]);
   });
 
   it('explains an empty database', async () => {
@@ -157,6 +166,49 @@ describe('Night', () => {
   it('reports an unknown night', async () => {
     show(new FakeApi(), '/night/42');
     expect(await screen.findByRole('alert')).toHaveTextContent('No such night.');
+  });
+});
+
+describe('Stress', () => {
+  it('shows the day, its states and resilience', async () => {
+    show(new FakeApi(), '/stress');
+    expect(await screen.findByText('A normal day')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Stress through the day: Stressed 30m, Restored 45m/ })).toBeInTheDocument();
+    const stressed = screen.getAllByText('Stressed').map((e) => e.closest('.tile')).find(Boolean) as HTMLElement;
+    expect(stressed).toHaveTextContent('30m25% of measured');
+    expect(screen.getByText('Solid')).toBeInTheDocument();
+    expect(screen.getByText('Sleep recovery').closest('.tile')).toHaveTextContent('80%');
+    expect(screen.getByText('Daytime recovery').closest('.tile')).toHaveTextContent('44%');
+    expect(screen.getByText('Stressed 21% of the measured time.')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Hours stressed by day' })).toBeInTheDocument();
+    expect(screen.getByText(/Oura's own stress model isn't available/)).toBeInTheDocument();
+  });
+
+  it('steps back a day', async () => {
+    show(new FakeApi(), '/stress');
+    await userEvent.click(await screen.findByLabelText('Earlier day'));
+    expect(screen.getByText('Not enough measured yet')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Earlier day')).toBeNull();
+  });
+
+  it('says what it is waiting for', async () => {
+    const api = new FakeApi();
+    api.stressData = { ...stressFixture(), days: [], resilience: null, missing: 'baseline', slots: 9 };
+    show(api, '/stress');
+    expect(await screen.findByText(/9 of 24 quarter hours measured/)).toBeInTheDocument();
+    cleanupNative();
+    api.stressData = { ...api.stressData, missing: 'no_daytime_hr', slots: 0 };
+    show(api, '/stress');
+    expect(await screen.findByText(/daytime heart rate is on \(Ring → Measurements\)/)).toBeInTheDocument();
+  });
+
+  it('marks resilience from sleep alone', async () => {
+    const api = new FakeApi();
+    const r = stressFixture().resilience!;
+    api.stressData = { ...stressFixture(), resilience: { ...r, daytime_recovery: null, stress_load: null, provisional: true } };
+    show(api, '/stress');
+    expect(await screen.findByText(/From sleep alone/)).toBeInTheDocument();
+    expect(screen.getByText('needs three measured days')).toBeInTheDocument();
   });
 });
 
@@ -615,7 +667,8 @@ describe('Units', () => {
       await userEvent.click(await screen.findByRole('tab', { name: '°F' }));
       cleanupNative();
       show(new FakeApi(), '/');
-      expect(await screen.findByText('+0.5 °F vs usual')).toBeInTheDocument();
+      const tile = (await screen.findByText('Temperature')).closest('.tile') as HTMLElement;
+      expect(tile).toHaveTextContent('+0.5°Fvs usual');
     } finally {
       localStorage.clear();
     }

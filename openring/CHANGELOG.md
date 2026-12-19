@@ -1,9 +1,30 @@
 # Changelog
 
 A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
-is what will release it (as in CountRoster). Nothing is released yet.
+is what will release it (as in CountRoster). New work goes under
+`## Unreleased` until a release names its version.
 
-## Unreleased
+## v2026.12.243
+
+The first release of Open Ring.
+
+- A cleaner Night page: the score comes first, and each number appears
+  once. Opened, a score rates each part (Optimal, Good…) and gives a value
+  only where the page doesn't already show it. The stage chart is labelled,
+  with the hours beneath it; deep, light and REM are shares of the time
+  asleep, and awake is a time. The stage details are one compact list
+  inside the stages card, and time in bed sits in the header. "Woke up"
+  counts wakings of two minutes or more, not every 30-second blip in an
+  estimated night; restfulness in the sleep score counts the same way.
+
+- Stress and recovery (a new Stress tab): each day's quarter hours read as
+  stressed, engaged, relaxed or restored from your daytime heart rate and
+  HRV, while awake and sitting still, against what is usual for you over
+  two weeks, with the day summed up (stressful, normal or restored) and
+  the last two weeks charted. Resilience (limited to exceptional) weighs
+  two weeks of sleep recovery against daytime recovery. Open Ring's own:
+  Oura's stress models aren't available to it. Needs the ring's daytime
+  heart rate (Ring → Measurements). API level 11.
 
 - Blood oxygen for every night, on the Night page and Trends: the
   average, the lowest, the share of readings under 90 % and breathing

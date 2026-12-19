@@ -563,8 +563,14 @@ fn stages(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) ->
     Some(stages_of(codes, "ring", end - start))
 }
 
+/// A waking counts from this long: shorter ones are blips, which an estimated
+/// hypnogram has many of.
+pub const WAKE_MIN_S: u32 = 120;
+
 /// A hypnogram and its summary: upstream's `sleep::summarize`, and what it
 /// leaves out (wake after sleep onset, REM latency, the longest deep run).
+/// Wakings are counted between falling asleep and the last sleep, from
+/// [`WAKE_MIN_S`] (upstream counts every awake epoch after a sleeping one).
 pub fn stages_of(codes: Vec<u8>, source: &'static str, time_in_bed_s: i64) -> Stages {
     const AWAKE: u8 = 3;
     let epoch = sleep::EPOCH_SECONDS;
@@ -572,15 +578,19 @@ pub fn stages_of(codes: Vec<u8>, source: &'static str, time_in_bed_s: i64) -> St
     let asleep = |c: &u8| *c <= 2;
     let first = codes.iter().position(asleep);
     let last = codes.iter().rposition(asleep);
-    let (waso_s, rem_latency_s) = match (first, last) {
+    let (waso_s, rem_latency_s, wake_count) = match (first, last) {
         (Some(f), Some(l)) => (
             codes[f..=l].iter().filter(|&&c| c == AWAKE).count() as u32 * epoch,
             codes[f..]
                 .iter()
                 .position(|&c| c == 2)
                 .map(|i| i as u32 * epoch),
+            codes[f..=l]
+                .split(|&c| c != AWAKE)
+                .filter(|run| run.len() as u32 * epoch >= WAKE_MIN_S)
+                .count() as u32,
         ),
-        _ => (0, None),
+        _ => (0, None, 0),
     };
     let longest_deep_s = codes
         .split(|&c| c != 0)
@@ -597,7 +607,7 @@ pub fn stages_of(codes: Vec<u8>, source: &'static str, time_in_bed_s: i64) -> St
         rem_s: s.rem_s,
         awake_s: s.awake_s,
         onset_latency_s: s.onset_latency_s,
-        wake_count: s.wake_count,
+        wake_count,
         efficiency: (s.efficiency * 1000.0).round() / 1000.0,
         waso_s,
         rem_latency_s,
@@ -1095,6 +1105,18 @@ mod tests {
             (st.waso_s, st.rem_latency_s, st.longest_deep_s),
             (0, None, 0)
         );
+    }
+
+    #[test]
+    fn short_wakes_are_not_wake_ups() {
+        // Asleep, a 30 s blip, asleep, 3 minutes awake, asleep, awake at the end.
+        let mut codes = vec![1u8; 20];
+        codes[5] = 3;
+        codes[10..16].fill(3);
+        codes.extend([3u8; 10]);
+        let s = stages_of(codes, "estimated", 30 * 30);
+        assert_eq!(s.wake_count, 1, "the blip and the final waking left out");
+        assert_eq!(s.waso_s, 7 * 30);
     }
 
     #[test]

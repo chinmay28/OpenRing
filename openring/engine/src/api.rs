@@ -34,6 +34,7 @@
 //! | `PUT`/`DELETE /_engine/key` | the ring's auth key; never read back |
 //! | `POST /_engine/pair` | install a key on a factory-reset ring: 200, 400 without a ring, 409 while busy, 502 if the ring refuses |
 //! | `GET /api/body` | weights: Health Connect's measurements, and the ring profile's |
+//! | `GET /api/stress` | daytime stress and recovery by day (15-minute slots), resilience over 14 days |
 //! | `GET /api/vo2max` | VO2 max: the current value (measured or estimated), the estimate night by night, measurements |
 //! | `PUT`/`DELETE /_engine/health` | Health Connect's workouts, weights, distance and active calories for a span (`{"from","to",…}`; a kind left out is kept): 204, 400 if one is wrong |
 //! | `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (Health Connect), `{"hours":[{"start","steps"}]}`: 204, 400 for an hour that isn't one; DELETE forgets it |
@@ -83,6 +84,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/activity", get(activity))
         .route("/api/body", get(body))
         .route("/api/vo2max", get(vo2max))
+        .route("/api/stress", get(stress))
         .route("/api/ring/features", get(features).patch(set_features))
         .route("/api/ring/features/read", post(read_features))
         .route("/api/ring/factory-reset", post(factory_reset))
@@ -208,6 +210,13 @@ async fn vo2max(State(s): State<AppState>) -> Response {
     match s.engine.vo2max().await {
         Ok(v) => Json(v).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
+async fn stress(State(s): State<AppState>) -> Response {
+    match s.engine.stress().await {
+        Ok(v) => Json(&*v).into_response(),
+        Err(e) => internal(e),
     }
 }
 

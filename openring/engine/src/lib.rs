@@ -42,6 +42,7 @@ pub mod seal;
 pub mod spo2;
 pub mod staging;
 pub mod steps;
+pub mod stress;
 pub mod sync;
 pub mod token;
 pub mod version;

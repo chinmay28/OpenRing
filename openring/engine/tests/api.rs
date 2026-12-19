@@ -346,7 +346,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 10);
+    assert_eq!(body["api_level"], 11);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -774,6 +774,22 @@ async fn health_connect_joins_activity_and_body() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, a) = call(&app, As::Page, Method::GET, "/api/activity", None).await;
     assert_eq!(a["sessions"], json!([]), "forgotten");
+}
+
+#[tokio::test]
+async fn stress_says_what_it_needs() {
+    let app = app();
+    let (status, v) = call(&app, As::Page, Method::GET, "/api/stress", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        v,
+        json!({
+            "days": [], "resilience": null, "baseline": null,
+            "missing": "no_daytime_hr", "slots": 0, "slots_needed": 24
+        })
+    );
+    let (status, _) = call(&app, As::Stranger, Method::GET, "/api/stress", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
