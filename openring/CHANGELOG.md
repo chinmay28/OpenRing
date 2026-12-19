@@ -5,6 +5,15 @@ is what will release it (as in CountRoster). Nothing is released yet.
 
 ## Unreleased
 
+- A cleaner Night page: the score comes first, and each number appears
+  once. Opened, a score rates each part (Optimal, Good…) and gives a value
+  only where the page doesn't already show it. The stage chart is labelled,
+  with the hours beneath it; deep, light and REM are shares of the time
+  asleep, and awake is a time. The stage details are one compact list
+  inside the stages card, and time in bed sits in the header. "Woke up"
+  counts wakings of two minutes or more, not every 30-second blip in an
+  estimated night; restfulness in the sleep score counts the same way.
+
 - Stress and recovery (a new Stress tab): each day's quarter hours read as
   stressed, engaged, relaxed or restored from your daytime heart rate and
   HRV, while awake and sitting still, against what is usual for you over

@@ -71,12 +71,19 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
           {props.next !== undefined ? <Link to={`/night/${props.next}`} aria-label="Later night">›</Link> : <span />}
         </h2>
         <div className="big">{duration(n.total_sleep_s ?? n.time_in_bed_s)}</div>
-        <div className="sub">{n.total_sleep_s != null ? 'asleep' : 'in bed'} · {clock(n.start_unix)} – {clock(n.end_unix)}</div>
-        {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} />}
+        <div className="sub">
+          {n.total_sleep_s != null ? `asleep · ${duration(n.time_in_bed_s)} in bed` : 'in bed'} · {clock(n.start_unix)} – {clock(n.end_unix)}
+        </div>
       </div>
       <Scores night={n} />
-      {n.stages && <StageDetails stages={n.stages} />}
-      <Tiles night={n} />
+      <div className="card">
+        <h2>
+          <span>Sleep stages</span>
+          {n.stages && <span className="tag">{n.stages.source === 'ring' ? 'from the ring' : 'estimated'}</span>}
+        </h2>
+        {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} />}
+      </div>
+      <Vitals night={n} />
       {(n.series.hr.points.length > 0 || n.series.hrv.points.length > 0) && (
         <div className="card">
           <h2><span>Heart rate &amp; HRV overnight</span></h2>
@@ -92,102 +99,114 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
       )}
       {n.series.temperature.points.length > 0 && (
         <div className="card">
-          <h2><span>Skin temperature</span><span>{n.temperature_deviation != null ? `${signed(tempDelta(n.temperature_deviation))} ${tempLabel()} vs usual` : `${num(n.temperature == null ? null : temp(n.temperature), 1)} ${tempLabel()}`}</span></h2>
+          <h2><span>Skin temperature</span></h2>
           <TimeChart from={n.start_unix} to={n.end_unix} height={70}
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
       )}
       {n.spo2 && <OxygenCard night={n} spo2={n.spo2} />}
-      {(n.scores.sleep || n.scores.readiness) && <p className="note">{SCORES_NOTE}</p>}
+      <About night={n} />
     </>
   );
 }
+
+/**
+ * Contributors whose values this page shows elsewhere (stages, details,
+ * vitals): their rows say only how they rate.
+ */
+export const SHOWN_ON_NIGHT: ReadonlySet<string> = new Set([
+  'total_sleep', 'rem', 'deep', 'efficiency', 'latency', 'restfulness',
+  'resting_hr', 'hrv_balance', 'temperature', 'previous_night',
+]);
 
 function Scores(props: { night: Night }) {
   const { sleep, readiness } = props.night.scores;
   if (!sleep && !readiness) return null;
   return (
     <div className="scores">
-      {readiness && <ScoreCard title="Readiness" score={readiness} />}
-      {sleep && <ScoreCard title="Sleep" score={sleep}
-        {...(props.night.stages?.source === 'estimated' ? { note: 'From estimated stages.' } : {})} />}
+      {sleep && <ScoreCard title="Sleep" score={sleep} shown={SHOWN_ON_NIGHT} />}
+      {readiness && <ScoreCard title="Readiness" score={readiness} shown={SHOWN_ON_NIGHT} />}
     </div>
   );
+}
+
+/** What the page's estimates are, said once at the bottom. */
+function About(props: { night: Night }) {
+  const n = props.night;
+  const parts: string[] = [];
+  if (n.stages?.source === 'estimated') {
+    parts.push("Sleep stages are estimated by Open Ring from the night's heart beats, motion and temperature (upstream's sleep stager), not measured as in a sleep lab.");
+  }
+  if (n.scores.sleep || n.scores.readiness) parts.push(SCORES_NOTE);
+  return parts.length ? <p className="note">{parts.join(' ')}</p> : null;
 }
 
 function NoStages(props: { estimating: number }) {
   if (props.estimating > 0) {
     return (
-      <p className="note" role="status">
+      <p className="sub" role="status">
         Estimating sleep stages from the night's heart beats, motion and temperature
         ({props.estimating} night{props.estimating === 1 ? '' : 's'} to go)…
       </p>
     );
   }
   return (
-    <p className="note">
+    <p className="sub">
       No sleep stages for this night: the ring sent no hypnogram, and it recorded too little
       heart rate, motion or temperature to estimate them.
     </p>
   );
 }
 
-/** Each stage's share: of the time asleep, and awake of the time in bed. */
-export function stageShares(s: Stages): { code: number; seconds: number; share: number }[] {
+/** Each stage's time, and the sleep stages' share of the time asleep (awake has none). */
+export function stageShares(s: Stages): { code: number; seconds: number; share: number | null }[] {
   const asleep = Math.max(s.total_sleep_s, 1);
-  const inBed = Math.max(s.total_sleep_s + s.awake_s, 1);
   return [
     { code: DEEP, seconds: s.deep_s, share: s.deep_s / asleep },
     { code: LIGHT, seconds: s.light_s, share: s.light_s / asleep },
     { code: REM, seconds: s.rem_s, share: s.rem_s / asleep },
-    { code: AWAKE, seconds: s.awake_s, share: s.awake_s / inBed },
+    { code: AWAKE, seconds: s.awake_s, share: null },
   ];
 }
 
 function StagesCard(props: { night: Night }) {
-  const s = props.night.stages!;
+  const n = props.night;
+  const s = n.stages!;
   const longest = Math.max(s.deep_s, s.light_s, s.rem_s, s.awake_s, 1);
   return (
     <>
-      <Hypnogram codes={s.codes} />
+      <Hypnogram codes={s.codes} from={n.start_unix} to={n.end_unix} />
       <div className="stages" role="list" aria-label="Time in each stage">
         {stageShares(s).map(({ code, seconds, share }) => (
           <div className="stage" role="listitem" key={code}>
-            <span>{STAGE_NAME[code]}</span>
+            <span><i style={{ background: STAGE_COLOR[code] }} />{STAGE_NAME[code]}</span>
             <i><b style={{ width: `${(seconds / longest) * 100}%`, background: STAGE_COLOR[code] }} /></i>
             <span>{duration(seconds)}</span>
-            <em>{percent(share)}</em>
+            <em>{share == null ? '' : percent(share)}</em>
           </div>
         ))}
       </div>
-      <p className="note">
-        {s.source === 'ring'
-          ? "The ring's own sleep stages."
-          : 'Estimated by Open Ring from the night\'s heart beats, motion and temperature (upstream\'s sleep stager): an estimate, not a sleep lab\'s.'}
-        {' '}Deep, light and REM are shares of the time asleep; awake, of the time in bed.
-      </p>
+      <p className="note">Shares are of the time asleep.</p>
+      <dl className="facts" aria-label="Sleep details">
+        <Fact label="Fell asleep in" value={duration(s.onset_latency_s)} />
+        <Fact label="Efficiency" value={percent(s.efficiency)} />
+        <Fact label="Awake after falling asleep" value={duration(s.waso_s)} />
+        <Fact label="Woke up" value={`${num(s.wake_count)} ${s.wake_count === 1 ? 'time' : 'times'}`} />
+        <Fact label="First REM after" value={duration(s.rem_latency_s)} />
+        <Fact label="Longest deep sleep" value={duration(s.longest_deep_s)} />
+      </dl>
     </>
   );
 }
 
-function StageDetails(props: { stages: Stages }) {
-  const s = props.stages;
-  return (
-    <div className="tiles">
-      <Tile label="Fell asleep in" value={duration(s.onset_latency_s)} />
-      <Tile label="Awake after falling asleep" value={duration(s.waso_s)} />
-      <Tile label="Woke up" value={num(s.wake_count)} unit={s.wake_count === 1 ? 'time' : 'times'} />
-      <Tile label="First REM after" value={duration(s.rem_latency_s)} />
-      <Tile label="Longest deep sleep" value={duration(s.longest_deep_s)} />
-      <Tile label="Efficiency" value={percent(s.efficiency)} />
-    </div>
-  );
+function Fact(props: { label: string; value: string }) {
+  return <div><dt>{props.label}</dt><dd>{props.value}</dd></div>;
 }
 
 export const BREATHING = {
-  few: 'Few breathing dips',
-  some: 'Some breathing dips',
-  frequent: 'Frequent breathing dips',
+  few: 'few',
+  some: 'some',
+  frequent: 'frequent',
 } as const;
 
 function OxygenCard(props: { night: Night; spo2: Spo2 }) {
@@ -199,17 +218,15 @@ function OxygenCard(props: { night: Night; spo2: Spo2 }) {
         <TimeChart from={n.start_unix} to={n.end_unix} height={70}
           lines={[{ points: n.series.spo2.points, color: 'var(--primary)', label: 'Blood oxygen' }]} />
       )}
-      <div className="tiles">
+      <div className="tiles three">
         <Tile label="Lowest" value={num(o.lowest, 1)} unit="%" />
         <Tile label="Under 90%" value={`${num(o.below_90 * 100, 1)}%`} note="of readings" />
-        <Tile label="Breathing dips" value={num(o.dips_per_hour, 1)} unit="/h" note={BREATHING[o.breathing]} />
+        <Tile label="Dips" value={num(o.dips_per_hour, 1)} unit="/h" note={BREATHING[o.breathing]} />
       </div>
       <p className="note">
-        {o.source === 'ratio'
-          ? "Converted from the ring's light ratios with upstream's calibration, so read it as an estimate. "
-          : "The ring's own readings. "}
-        A breathing dip is a fall of 3 points or more from the ten minutes before.
-        This is not a medical test and can't diagnose sleep apnea; if you often see frequent dips, talk to a doctor.
+        {o.source === 'ratio' ? "Converted from the ring's light ratios: an estimate. " : ''}
+        A breathing dip is a fall of 3 points or more. Not a medical test: it can't diagnose sleep apnea,
+        so if you often see frequent dips, talk to a doctor.
       </p>
     </div>
   );
@@ -225,20 +242,20 @@ function Tile(props: { label: string; value: string; unit?: string; note?: strin
   );
 }
 
-function Tiles(props: { night: Night }) {
+function Vitals(props: { night: Night }) {
   const n = props.night;
   const hr = versus(n.hr_lowest, n.baselines.hr_lowest);
   const hrv = versus(n.hrv_average, n.baselines.hrv_average);
+  const oxygen = n.spo2_average != null && !n.spo2;
   return (
-    <div className="tiles">
-      <Tile label="Lowest heart rate" value={num(n.hr_lowest)} unit="bpm"
+    <div className={oxygen ? 'tiles' : 'tiles three'}>
+      <Tile label="Lowest HR" value={num(n.hr_lowest)} unit="bpm"
         {...(hr ? { note: `${signed(hr.delta, 0)} vs usual`, good: !hr.higher } : {})} />
       <Tile label="Average HRV" value={num(n.hrv_average)} unit="ms"
         {...(hrv ? { note: `${signed(hrv.delta, 0)} vs usual`, good: hrv.higher } : {})} />
       <Tile label="Temperature" value={signed(n.temperature_deviation == null ? null : tempDelta(n.temperature_deviation))} unit={tempLabel()}
-        {...(n.temperature_deviation == null && n.temperature != null ? { note: `${num(temp(n.temperature), 1)} ${tempLabel()}, no baseline yet` } : {})} />
-      {n.spo2_average != null && !n.spo2 && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}
-      <Tile label="Time in bed" value={duration(n.time_in_bed_s)} />
+        note={n.temperature_deviation == null && n.temperature != null ? `${num(temp(n.temperature), 1)} ${tempLabel()}, no baseline yet` : 'vs usual'} />
+      {oxygen && <Tile label="Blood oxygen" value={num(n.spo2_average)} unit="%" />}
     </div>
   );
 }

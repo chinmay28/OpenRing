@@ -87,15 +87,44 @@ export const STAGE_NAME: Record<number, string> = {
   [AWAKE]: 'Awake', [REM]: 'REM', [LIGHT]: 'Light', [DEEP]: 'Deep',
 };
 
-export function Hypnogram(props: { codes: number[]; width?: number; height?: number }) {
-  const { codes, width = 320, height = 96 } = props;
+/**
+ * Stages as rows, awake on top. Given the night's start and end, it labels
+ * the rows and marks the hours beneath.
+ */
+export function Hypnogram(props: { codes: number[]; from?: number; to?: number; width?: number; height?: number }) {
+  const { codes, from, to, width = 320, height = 96 } = props;
+  const axis = from !== undefined && to !== undefined && to > from;
+  const gutter = axis ? 42 : 0;
+  const bottom = axis ? 16 : 0;
+  const plot = width - gutter;
   const n = Math.max(codes.length, 1);
   const rh = height / 4;
+  const hours: number[] = [];
+  if (axis) {
+    const first = new Date(from * 1000);
+    first.setMinutes(0, 0, 0);
+    // Every two hours, at even hours, inside the night.
+    for (let t = first.getTime() / 1000 + 3600; t < to; t += 3600) {
+      if (new Date(t * 1000).getHours() % 2 === 0) hours.push(t);
+    }
+  }
+  const x = (t: number) => gutter + ((t - from!) / (to! - from!)) * plot;
   return (
-    <svg className="chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sleep stages">
+    <svg className="chart" viewBox={`0 0 ${width} ${height + bottom}`} role="img" aria-label="Sleep stages">
+      {axis && [AWAKE, REM, LIGHT, DEEP].map((c) => (
+        <text key={c} x={0} y={(ROW[c] ?? 0) * rh + rh / 2 + 4} fontSize={11} fill="var(--muted)">{STAGE_NAME[c]}</text>
+      ))}
+      {hours.map((t) => (
+        <g key={t}>
+          <line x1={x(t)} x2={x(t)} y1={0} y2={height} stroke="var(--line)" strokeWidth={1} />
+          <text x={x(t)} y={height + 12} fontSize={10} fill="var(--faint)" textAnchor="middle">
+            {String(new Date(t * 1000).getHours()).padStart(2, '0')}
+          </text>
+        </g>
+      ))}
       {runs(codes).map(([c, start, len]) => (
-        <rect key={start} data-stage={STAGE_NAME[c]} x={(start / n) * width}
-          y={(ROW[c] ?? 0) * rh + 2} width={Math.max((len / n) * width, 0.8)} height={rh - 4}
+        <rect key={start} data-stage={STAGE_NAME[c]} x={gutter + (start / n) * plot}
+          y={(ROW[c] ?? 0) * rh + 2} width={Math.max((len / n) * plot, 0.8)} height={rh - 4}
           rx={2} fill={STAGE_COLOR[c]} />
       ))}
     </svg>
