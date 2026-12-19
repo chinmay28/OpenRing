@@ -4,6 +4,12 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## Unreleased
+
+- The release workflow attaches its downloads to this repository's release:
+  GitHub's CLI looked for it in upstream's (this repository is a fork), so
+  v2026.12.243 was published without them.
+
 ## v2026.12.243
 
 The first release of Open Ring.
