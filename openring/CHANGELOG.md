@@ -1,9 +1,12 @@
 # Changelog
 
 A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
-is what will release it (as in CountRoster). Nothing is released yet.
+is what will release it (as in CountRoster). New work goes under
+`## Unreleased` until a release names its version.
 
-## Unreleased
+## v2026.12.243
+
+The first release of Open Ring.
 
 - A cleaner Night page: the score comes first, and each number appears
   once. Opened, a score rates each part (Optimal, Good…) and gives a value
