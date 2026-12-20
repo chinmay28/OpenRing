@@ -21,7 +21,8 @@ use serde::Serialize;
 use crate::activity::Activity;
 use crate::nights::{Night, Stages};
 
-/// Bedtimes shorter than this are naps: not scored.
+/// Bedtimes shorter than this are not scored: too little of a night. (In
+/// the daytime they are naps, [`crate::naps`], which never come here.)
 pub const MIN_NIGHT_S: i64 = 3 * 3600;
 /// A score needs at least this much of its weight present.
 const MIN_WEIGHT: u32 = 50;
@@ -467,8 +468,8 @@ fn active_minutes(activity: &Activity, from: i64, to: i64) -> Option<f64> {
 
 /// Scores every night (oldest first, baselines applied) in place: the sleep
 /// score where it has stages, readiness where enough of its inputs exist.
-/// Naps (under [`MIN_NIGHT_S`]) get neither. `utc_offset_s` gives the local
-/// offset at a time.
+/// A short one (under [`MIN_NIGHT_S`]) gets neither, and naps aren't nights:
+/// they are not passed in. `utc_offset_s` gives the local offset at a time.
 pub fn apply(nights: &mut [Night], activity: &Activity, utc_offset_s: &dyn Fn(i64) -> i64) {
     let mut midpoints: Vec<f64> = Vec::new();
     let mut sleeps: Vec<(i64, u32)> = Vec::new();
@@ -763,6 +764,7 @@ mod tests {
         Night {
             summary: Summary {
                 id: start,
+                kind: Default::default(),
                 start_unix: start,
                 end_unix: end,
                 time_in_bed_s: end - start,
@@ -854,11 +856,11 @@ mod tests {
     }
 
     #[test]
-    fn naps_are_not_scored() {
-        let mut nap = night_at(0, true);
-        nap.summary.end_unix = nap.summary.start_unix + 3600;
-        nap.summary.time_in_bed_s = 3600;
-        let mut nights = vec![nap];
+    fn a_short_bedtime_is_not_scored() {
+        let mut short = night_at(0, true);
+        short.summary.end_unix = short.summary.start_unix + 3600;
+        short.summary.time_in_bed_s = 3600;
+        let mut nights = vec![short];
         apply(&mut nights, &Activity::default(), &|_| 0);
         assert_eq!(nights[0].scores, Scores::default());
         assert_eq!(nights[0].summary.sleep_score, None);

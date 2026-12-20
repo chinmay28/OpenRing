@@ -1,7 +1,8 @@
 //! Copying the nights to a HomeAPI server (github.com/chinmay28/homeapi).
 //!
 //! HomeAPI keeps key/value entries in categories. Open Ring writes one entry
-//! per night (`openring-night-<id>`, the night's summary), one for the ring
+//! per night (`openring-night-<id>`, the night's summary) and per daytime nap
+//! (`openring-nap-<id>`, the same shape), one for the ring
 //! and its latest night (`openring-latest`), and one to set the ring up again
 //! from (`openring-ring`: its address and name, and its key only if the user
 //! opted in), all in one category (`openring` unless configured otherwise).
@@ -18,7 +19,8 @@
 //! - [`Target`]: the server's address, with any `user:password@` taken out
 //!   (sent as Basic auth, never shown back);
 //! - [`Config`]: where, which category, how often; validated;
-//! - [`entries`]: what to write, a pure function of the nights and the ring;
+//! - [`entries`]: what to write, a pure function of the nights, the naps and
+//!   the ring;
 //! - [`Remote`]: HomeAPI's API as Open Ring uses it; [`HttpRemote`] over HTTP;
 //! - [`push`]: write the entries that changed, remembering what was written
 //!   ([`Pushed`]);
@@ -40,12 +42,16 @@ use crate::nights::Summary;
 
 /// The default category for Open Ring's entries.
 pub const CATEGORY: &str = "openring";
-/// Nights older than this are not written (the first push of a long
-/// history would otherwise be hundreds of entries).
+/// Nights and naps older than this are not written (the first push of a
+/// long history would otherwise be hundreds of entries).
 pub const HISTORY_DAYS: i64 = 90;
 pub const KEY_LATEST: &str = "openring-latest";
 pub const KEY_RING: &str = "openring-ring";
 pub const KEY_NIGHT_PREFIX: &str = "openring-night-";
+/// Naps have their own keys: whoever reads the nights never meets one.
+/// (Before naps were told apart they were written as nights; those entries
+/// stay where they are, HomeAPI's to keep.)
+pub const KEY_NAP_PREFIX: &str = "openring-nap-";
 
 /// A HomeAPI server's address: `http(s)://[user:password@]host[:port][/path]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,20 +182,24 @@ pub struct RingBackup {
 /// `backup` is `None` until a ring is set up.
 pub fn entries(
     nights: &[Summary],
+    naps: &[Summary],
     ring: &RingFacts,
     backup: Option<&RingBackup>,
 ) -> Vec<(String, Value)> {
-    let newest = nights.iter().map(|n| n.start_unix).max();
-    let mut out: Vec<(String, Value)> = nights
-        .iter()
-        .filter(|n| newest.is_some_and(|t| n.start_unix > t - HISTORY_DAYS * 86_400))
-        .map(|n| {
-            (
-                format!("{KEY_NIGHT_PREFIX}{}", n.id),
-                serde_json::to_value(n).expect("a summary serializes"),
-            )
-        })
-        .collect();
+    let newest = nights.iter().chain(naps).map(|n| n.start_unix).max();
+    let recent = |prefix: &'static str, all: &[Summary]| -> Vec<(String, Value)> {
+        all.iter()
+            .filter(|n| newest.is_some_and(|t| n.start_unix > t - HISTORY_DAYS * 86_400))
+            .map(|n| {
+                (
+                    format!("{prefix}{}", n.id),
+                    serde_json::to_value(n).expect("a summary serializes"),
+                )
+            })
+            .collect()
+    };
+    let mut out = recent(KEY_NIGHT_PREFIX, nights);
+    out.extend(recent(KEY_NAP_PREFIX, naps));
     out.push((
         KEY_LATEST.into(),
         json!({
@@ -536,6 +546,7 @@ pub(crate) mod tests {
         let start = 1_764_630_000 + day * 86_400;
         Summary {
             id: start,
+            kind: Default::default(),
             start_unix: start,
             end_unix: start + 28_800,
             time_in_bed_s: 28_800,
@@ -567,7 +578,7 @@ pub(crate) mod tests {
             battery_percent: Some(72),
             ..Default::default()
         };
-        let e = entries(&nights, &ring, None);
+        let e = entries(&nights, &[], &ring, None);
         let keys: Vec<&str> = e.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             keys,
@@ -582,9 +593,36 @@ pub(crate) mod tests {
         assert_eq!(e[3].1["ring"]["battery_percent"], 72);
         assert_eq!(e[3].1["night"]["id"], summary(189).id);
         // Nothing yet: still the ring.
-        let e = entries(&[], &ring, None);
+        let e = entries(&[], &[], &ring, None);
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].1["night"], Value::Null);
+    }
+
+    #[test]
+    fn naps_have_their_own_entries_and_are_never_the_latest_night() {
+        let nap = |day: i64| Summary {
+            kind: crate::naps::Kind::Nap,
+            ..summary(day)
+        };
+        // The newest sleep is a nap: it sets the history's end, not the latest night.
+        let e = entries(
+            &[summary(100)],
+            &[nap(0), nap(110), nap(195)],
+            &RingFacts::default(),
+            None,
+        );
+        let keys: Vec<&str> = e.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                format!("openring-nap-{}", nap(110).id).as_str(),
+                &format!("openring-nap-{}", nap(195).id),
+                "openring-latest",
+            ],
+            "the night is over 90 days before the newest nap"
+        );
+        assert_eq!(e[0].1["kind"], "nap");
+        assert_eq!(e[2].1["night"]["id"], summary(100).id);
     }
 
     /// A HomeAPI in memory: entries by key, a log of calls, and a key to refuse.
@@ -636,7 +674,7 @@ pub(crate) mod tests {
             &remote,
             &cfg,
             &target,
-            &entries(&nights, &ring, None),
+            &entries(&nights, &[], &ring, None),
             &mut state,
             10,
         )
@@ -656,7 +694,7 @@ pub(crate) mod tests {
             &remote,
             &cfg,
             &target,
-            &entries(&nights, &ring, None),
+            &entries(&nights, &[], &ring, None),
             &mut state,
             20,
         )
@@ -676,7 +714,7 @@ pub(crate) mod tests {
             &remote,
             &cfg,
             &target,
-            &entries(&nights, &ring, None),
+            &entries(&nights, &[], &ring, None),
             &mut state,
             30,
         )
@@ -699,7 +737,7 @@ pub(crate) mod tests {
             &remote,
             &other,
             &target,
-            &entries(&nights, &ring, None),
+            &entries(&nights, &[], &ring, None),
             &mut state,
             40,
         )
@@ -727,7 +765,7 @@ pub(crate) mod tests {
             &remote,
             &cfg,
             &target,
-            &entries(&nights, &RingFacts::default(), None),
+            &entries(&nights, &[], &RingFacts::default(), None),
             &mut state,
             10,
         )
@@ -742,7 +780,7 @@ pub(crate) mod tests {
             &remote,
             &cfg,
             &target,
-            &entries(&nights, &RingFacts::default(), None),
+            &entries(&nights, &[], &RingFacts::default(), None),
             &mut state,
             20,
         )
@@ -776,7 +814,7 @@ pub(crate) mod tests {
             name: None,
             key: Some(crate::fake::KEY_HEX.into()),
         };
-        let e = entries(&[], &RingFacts::default(), Some(&backup));
+        let e = entries(&[], &[], &RingFacts::default(), Some(&backup));
         assert_eq!(e.last().unwrap().0, KEY_RING);
         push(&remote, &cfg, &target, &e, &mut Pushed::default(), 1).unwrap();
         assert_eq!(restore(&remote, "openring"), Ok(backup.clone()));
@@ -791,7 +829,7 @@ pub(crate) mod tests {
             key: None,
             ..backup
         };
-        let e = entries(&[], &RingFacts::default(), Some(&no_key));
+        let e = entries(&[], &[], &RingFacts::default(), Some(&no_key));
         assert_eq!(
             e.last().unwrap().1,
             json!({ "address": "A0:38:F8:00:11:22", "name": null })

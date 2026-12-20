@@ -1,4 +1,4 @@
-//! The nights, the event log and activity, computed from the database once per change.
+//! The nights and naps, the event log and activity, computed from the database once per change.
 //!
 //! [`Timeline::build`] reads every event, which is cheap next to a sync but
 //! not next to a page load; this keeps the last result and rebuilds only when
@@ -90,7 +90,7 @@ impl Analysis {
             .and_then(|s| s.decoded_events())
             .map_err(|e| e.to_string())?;
         let cache = self.stage_cache(db);
-        let mut timeline = Timeline::build_with(&rows, &cache);
+        let mut timeline = Timeline::build_with(&rows, &cache, &localtime::utc_offset_s);
         let activity = Activity::build(&rows);
         scores::apply(&mut timeline.nights, &activity, &localtime::utc_offset_s);
         let stress = stress_of(&rows, &timeline, &activity);
@@ -163,9 +163,11 @@ impl Analysis {
 
 /// Stress from the ring's beats, outside the timeline's nights and activity's effort.
 fn stress_of(rows: &[crate::nights::EventRow], timeline: &Timeline, activity: &Activity) -> Stress {
+    // Asleep is asleep, at night or in a nap; recovery is the nights'.
     let asleep: Vec<(i64, i64)> = timeline
         .nights
         .iter()
+        .chain(&timeline.naps)
         .map(|n| (n.summary.start_unix, n.summary.end_unix))
         .collect();
     let recovery: Vec<(i64, f64)> = timeline

@@ -10,8 +10,8 @@
 //! | `GET /api/ring` | what is known about the ring; never touches it |
 //! | `POST /api/ring/sync` | start a sync: 202, or 409 while one runs |
 //! | `GET /api/ring/sync` | the sync job's status |
-//! | `GET /api/nights` | every dated night's summary, oldest first, and what data exists |
-//! | `GET /api/nights/{id}` | one night with its stages and series: 404 if unknown |
+//! | `GET /api/nights` | every dated night's summary, oldest first; the daytime naps' apart (`naps`), sleep by the day (`days`), and what data exists |
+//! | `GET /api/nights/{id}` | one night, or nap, with its stages and series: 404 if unknown |
 //! | `GET /api/events` | the ring's events: the total, counts by kind, the newest 100 (newest first), each dated when the clock can |
 //! | `GET /api/activity` | activity by the quarter hour, workouts (newest first), and steps by the hour: each estimate (ring motion, ring MET, the phone) and their mean |
 //! | `GET /api/ring/features` | the measurements as last read from the ring (`read_unix` null before the first read); never touches it |
@@ -176,6 +176,8 @@ async fn start_sync(State(s): State<AppState>) -> Response {
 #[derive(Serialize)]
 struct NightList<'a> {
     nights: Vec<&'a Summary>,
+    naps: Vec<&'a Summary>,
+    days: &'a [crate::naps::Day],
     undated_nights: usize,
     available: &'a Available,
 }
@@ -184,6 +186,8 @@ async fn nights(State(s): State<AppState>) -> Response {
     match s.engine.nights().await {
         Ok(t) => Json(NightList {
             nights: t.nights.iter().map(|n| &n.summary).collect(),
+            naps: t.naps.iter().map(|n| &n.summary).collect(),
+            days: &t.days,
             undated_nights: t.undated_nights,
             available: &t.available,
         })

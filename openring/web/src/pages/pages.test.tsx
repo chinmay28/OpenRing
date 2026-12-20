@@ -3,11 +3,11 @@ import { act, cleanup as cleanupNative, render, screen, waitFor, within } from '
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../app.tsx';
-import { FakeApi, T0, activity, night, stressFixture, summary, syncIdle } from '../test/fake.ts';
+import { FakeApi, T0, activity, nap, night, sleepDays, stressFixture, summary, syncIdle } from '../test/fake.ts';
 import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
-import { lastDays, meanOf, recentWeights, stageMix } from './trends.tsx';
-import { ESTIMATING_POLL_MS, stageShares } from './night.tsx';
+import { lastDays, lastSleepDays, meanOf, napStats, recentWeights, stageMix } from './trends.tsx';
+import { ESTIMATING_POLL_MS, napsAfter, stageShares } from './night.tsx';
 import { scoreWord } from '../components/scores.tsx';
 import { parseAccess } from './phonesteps.tsx';
 import { keepRecent } from './live.tsx';
@@ -166,6 +166,115 @@ describe('Night', () => {
   it('reports an unknown night', async () => {
     show(new FakeApi(), '/night/42');
     expect(await screen.findByRole('alert')).toHaveTextContent('No such night.');
+  });
+});
+
+/** Three nights, and a nap on the afternoons after the second and the third. */
+function withNaps(): FakeApi {
+  const api = new FakeApi();
+  const naps = [nap(1), nap(2)];
+  api.list = { ...api.list, naps, days: sleepDays(api.list.nights, naps) };
+  return api;
+}
+
+describe('Naps', () => {
+  it('belong to the day of the night before them', () => {
+    const nights = [summary(0), summary(1), summary(2)];
+    const naps = [nap(-1), nap(0), nap(1), nap(1, { id: 7, start_unix: summary(1).end_unix + 60 }), nap(2)];
+    expect(napsAfter(naps, nights, 0).map((n) => n.id)).toEqual([nap(0).id]);
+    expect(napsAfter(naps, nights, 1).map((n) => n.id)).toEqual([nap(1).id, 7]);
+    expect(napsAfter(naps, nights, 2).map((n) => n.id)).toEqual([nap(2).id]);
+    expect(napsAfter(naps, nights, 5)).toEqual([]);
+  });
+
+  it('are listed under the night, never shown as one', async () => {
+    const api = withNaps();
+    show(api);
+    // The newest sleep is a nap, and last night is still the night.
+    expect(await screen.findByText('Wed 3 → Thu 4 Dec')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Last night' })).toBeInTheDocument();
+    const card = screen.getByText('Naps that day').closest('.card') as HTMLElement;
+    const links = within(card).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', `/night/${nap(2).id}`);
+    expect(links[0]).toHaveTextContent('Thu 4 Dec · 14:00 – 14:45');
+    expect(links[0]).toHaveTextContent('40m asleep');
+    // The arrows stay among the nights.
+    expect(screen.getByLabelText('Earlier night')).toHaveAttribute('href', `/night/${T0 + 86_400}`);
+  });
+
+  it('open on a page of their own, without scores', async () => {
+    const api = withNaps();
+    show(api, `/night/${nap(2).id}`);
+    expect(await screen.findByRole('heading', { name: 'Nap' })).toBeInTheDocument();
+    expect(await screen.findByText('Thu 4 Dec')).toBeInTheDocument();
+    expect(document.querySelector('.big')).toHaveTextContent('40m');
+    expect(screen.getByText(/45m in bed · 14:00 – 14:45/)).toBeInTheDocument();
+    expect(screen.queryByText('Readiness')).toBeNull();
+    expect(screen.queryByText('Naps that day')).toBeNull();
+    expect(screen.getByText(/kept apart from your nights/)).toBeInTheDocument();
+    // The arrows go from nap to nap.
+    expect(screen.getByLabelText('Earlier nap')).toHaveAttribute('href', `/night/${nap(1).id}`);
+    expect(screen.queryByLabelText('Later nap')).toBeNull();
+    expect(screen.queryByLabelText('Earlier night')).toBeNull();
+  });
+
+  it('show even before the first night', async () => {
+    const api = new FakeApi();
+    api.list = { ...api.list, nights: [], naps: [nap(0)], days: sleepDays([], [nap(0)]) };
+    show(api);
+    expect(await screen.findByText('No nights yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Tue 2 Dec · 14:00 – 14:45/ })).toHaveAttribute('href', `/night/${nap(0).id}`);
+  });
+
+  it('add up over a range', () => {
+    const nights = [summary(0), summary(1), summary(2)];
+    const naps = [nap(0), nap(2), nap(2, { id: 9, start_unix: nap(2).start_unix + 2 * 3600, end_unix: nap(2).start_unix + 3 * 3600, total_sleep_s: null, time_in_bed_s: 3600 })];
+    const days = sleepDays(nights, naps);
+    expect(days.map((d) => [d.date, d.naps, d.nap_s])).toEqual([['2025-12-02', 1, 2400], ['2025-12-03', 0, 0], ['2025-12-04', 2, 6000]]);
+    expect(napStats(naps, days)).toEqual({
+      count: 3, napDays: 2, days: 3, mean_s: 2800, perDay_s: 2800,
+      usualStart: (14 * 3600 + 14 * 3600 + 16 * 3600) / 3,
+    });
+    expect(napStats([], sleepDays(nights, []))).toBeNull();
+    expect(napStats([], [])).toBeNull();
+    expect(lastSleepDays(days, 2).map((d) => d.date)).toEqual(['2025-12-03', '2025-12-04']);
+    expect(lastSleepDays(days, Infinity)).toHaveLength(3);
+    expect(lastSleepDays([], 7)).toEqual([]);
+  });
+
+  it('have their own trends, beside the nights\'', async () => {
+    const api = withNaps();
+    show(api, '/trends');
+    expect(await screen.findByRole('img', { name: 'Nap time by day' })).toBeInTheDocument();
+    expect(screen.getByText('2 on 2 of 3 days')).toBeInTheDocument();
+    const facts = screen.getByLabelText('Nap details');
+    expect(within(facts).getByText('A nap lasts').nextSibling).toHaveTextContent('40m');
+    expect(within(facts).getByText('Usually starts').nextSibling).toHaveTextContent('14:00');
+    expect(within(facts).getByText('Days with a nap').nextSibling).toHaveTextContent('67%');
+    expect(within(facts).getByText('Nap sleep a day').nextSibling).toHaveTextContent('27m');
+    // A day's sleep is its night and its naps: (7h30 × 3 + 40m × 2) / 3.
+    expect(screen.getByText('Sleep in a day').parentElement).toHaveTextContent('7h 57m');
+    expect(screen.getByRole('img', { name: 'Sleep in a day' })).toBeInTheDocument();
+    expect(within(screen.getByText('Naps in this range').closest('.card') as HTMLElement).getAllByRole('link')).toHaveLength(2);
+    // The nights' own numbers never count a nap.
+    expect(screen.getByText('Night sleep').parentElement).toHaveTextContent('7h 30m');
+    expect(screen.getAllByText(/3 of 3 nights/).length).toBeGreaterThan(0);
+  });
+
+  it('say so when a range has none, and stay out of the way of who never naps', async () => {
+    const api = new FakeApi();
+    const old = nap(-30);
+    api.list = { ...api.list, naps: [old], days: sleepDays(api.list.nights, [old]) };
+    show(api, '/trends');
+    expect(await screen.findByText('No daytime naps in this range.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(screen.getByText('1 on 1 of 4 days')).toBeInTheDocument();
+    cleanupNative();
+    show(new FakeApi(), '/trends');
+    expect(await screen.findByRole('img', { name: 'Night sleep' })).toBeInTheDocument();
+    expect(screen.queryByText('Naps')).toBeNull();
+    expect(screen.queryByText('Sleep in a day')).toBeNull();
   });
 });
 

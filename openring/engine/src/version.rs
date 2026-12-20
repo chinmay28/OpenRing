@@ -35,4 +35,6 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 10: blood oxygen per night (`spo2` in a night, `breathing_dips_per_hour` in
 ///    summaries), from the ring's ratios when it sent no percentages.
 /// 11: daytime stress and recovery, resilience (`/api/stress`).
-pub const API_LEVEL: u32 = 11;
+/// 12: daytime naps apart from the nights (`naps` and `days` in `/api/nights`,
+///    `kind` in summaries; `/api/nights/{id}` serves a nap too).
+pub const API_LEVEL: u32 = 12;

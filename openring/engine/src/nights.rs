@@ -7,6 +7,10 @@
 //!
 //! - a night is a `bedtime_period` (`0x76`), the window the ring's own sleep
 //!   analysis detected; one the [`Clock`] can't date is counted, not shown;
+//! - a short bedtime in the daytime is a nap ([`crate::naps::kind`]), kept in
+//!   its own list ([`Timeline::naps`]) with everything a night has: the
+//!   nights' numbers and baselines never see it, and a nap's baselines are
+//!   its earlier naps'. [`Timeline::days`] counts both by the day;
 //! - stages are the ring's own hypnogram (`sleep_phase_data` `0x5a`, or the
 //!   older `0x4b`/`0x4e`) when it sent one for that night, laid from the
 //!   start of the bedtime. Otherwise they are estimated from the night's
@@ -31,6 +35,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::clock::{Clock, ClockRow};
+use crate::naps::{self, Kind};
 use crate::scores::Scores;
 use crate::spo2::{self as oxygen, Spo2};
 use crate::staging::{self, StageCache};
@@ -112,15 +117,19 @@ pub struct Stages {
 #[derive(Clone, Copy, Debug, Serialize, PartialEq)]
 pub struct Baseline {
     pub mean: f64,
-    /// How many earlier nights it rests on (mature at [`BASELINE_NIGHTS`]).
+    /// How many earlier nights it rests on (mature at [`BASELINE_NIGHTS`]);
+    /// for a nap, earlier naps.
     pub nights: usize,
 }
 
 /// One night's numbers, without its series (what lists and trends need).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Summary {
-    /// The bedtime's start, Unix seconds: the night's id.
+    /// The bedtime's start, Unix seconds: the night's id (a nap's too:
+    /// bedtimes never overlap).
     pub id: i64,
+    /// `night` or `nap` (see [`crate::naps`]).
+    pub kind: Kind,
     pub start_unix: i64,
     pub end_unix: i64,
     pub time_in_bed_s: i64,
@@ -155,7 +164,7 @@ pub struct Baselines {
     pub total_sleep_s: Option<Baseline>,
 }
 
-/// A night with everything measured in it.
+/// A night, or a nap, with everything measured in it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Night {
     #[serde(flatten)]
@@ -213,13 +222,18 @@ impl Default for Available {
 pub struct Timeline {
     /// Oldest first.
     pub nights: Vec<Night>,
+    /// Daytime naps, oldest first: never among the nights.
+    pub naps: Vec<Night>,
+    /// Sleep by local day, nights and naps: oldest first.
+    pub days: Vec<naps::Day>,
     /// Bedtimes the clock could not place on the calendar.
     pub undated_nights: usize,
     pub available: Available,
-    /// Nights to stage: without the ring's hypnogram, not in the cache yet.
+    /// Nights and naps to stage: without the ring's hypnogram, not in the
+    /// cache yet.
     #[serde(skip)]
     pub pending: Vec<staging::Window>,
-    /// Every night's stage key, for the cache to keep.
+    /// Every night's and nap's stage key, for the cache to keep.
     #[serde(skip)]
     pub stage_keys: Vec<String>,
 }
@@ -249,13 +263,19 @@ pub fn ring_clock(rows: &[EventRow]) -> Clock {
 }
 
 impl Timeline {
-    /// Nights with the ring's stages only.
+    /// Nights and naps with the ring's stages only, the daytime in UTC.
     pub fn build(rows: &[EventRow]) -> Timeline {
-        Timeline::build_with(rows, &StageCache::default())
+        Timeline::build_with(rows, &StageCache::default(), &|_| 0)
     }
 
-    /// Nights, with estimated stages from `cache` where the ring sent none.
-    pub fn build_with(rows: &[EventRow], cache: &StageCache) -> Timeline {
+    /// Nights and naps, with estimated stages from `cache` where the ring
+    /// sent none. `utc_offset_s` gives the local offset at a time: it tells
+    /// a nap from a night and places both on their days.
+    pub fn build_with(
+        rows: &[EventRow],
+        cache: &StageCache,
+        utc_offset_s: &dyn Fn(i64) -> i64,
+    ) -> Timeline {
         let clock = ring_clock(rows);
         let inputs = staging::Inputs::new(rows);
 
@@ -352,13 +372,24 @@ impl Timeline {
                     timeline.stage_keys.push(key);
                 }
             }
-            timeline.nights.push(n);
+            n.summary.kind = naps::kind(start, end, utc_offset_s);
+            match n.summary.kind {
+                Kind::Night => timeline.nights.push(n),
+                Kind::Nap => timeline.naps.push(n),
+            }
         }
+        // Each against its own kind: a nap's heart rate, temperature and
+        // length are not a night's.
         apply_baselines(&mut timeline.nights);
+        apply_baselines(&mut timeline.naps);
+        timeline.days = naps::days(
+            timeline.nights.iter().map(|n| &n.summary),
+            timeline.naps.iter().map(|n| &n.summary),
+            utc_offset_s,
+        );
+        let all = || timeline.nights.iter().chain(&timeline.naps);
         timeline.available = Available {
-            stages: match timeline
-                .nights
-                .iter()
+            stages: match all()
                 .filter_map(|n| n.summary.stages_source)
                 .max_by_key(|s| *s == "ring")
             {
@@ -366,19 +397,20 @@ impl Timeline {
                 None => "pending",
             },
             estimating: timeline.pending.len(),
-            hr: timeline.nights.iter().any(|n| !n.series.hr.is_empty()),
-            hrv: timeline.nights.iter().any(|n| !n.series.hrv.is_empty()),
-            temperature: timeline
-                .nights
-                .iter()
-                .any(|n| !n.series.temperature.is_empty()),
-            spo2: timeline.nights.iter().any(|n| !n.series.spo2.is_empty()),
+            hr: all().any(|n| !n.series.hr.is_empty()),
+            hrv: all().any(|n| !n.series.hrv.is_empty()),
+            temperature: all().any(|n| !n.series.temperature.is_empty()),
+            spo2: all().any(|n| !n.series.spo2.is_empty()),
         };
         timeline
     }
 
+    /// The night, or the nap, with this id.
     pub fn night(&self, id: i64) -> Option<&Night> {
-        self.nights.iter().find(|n| n.summary.id == id)
+        self.nights
+            .iter()
+            .chain(&self.naps)
+            .find(|n| n.summary.id == id)
     }
 }
 
@@ -490,6 +522,7 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
     let mut night = Night {
         summary: Summary {
             id: start,
+            kind: Kind::Night,
             start_unix: start,
             end_unix: end,
             time_in_bed_s: end - start,
@@ -627,7 +660,7 @@ fn phase_code(name: &str) -> Option<u8> {
 }
 
 /// Each night's baselines: the mean of up to [`BASELINE_NIGHTS`] earlier
-/// nights that have the metric.
+/// nights that have the metric (naps are given theirs the same way, apart).
 fn apply_baselines(nights: &mut [Night]) {
     type Get = fn(&Summary) -> Option<f64>;
     type Set = fn(&mut Baselines, Option<Baseline>);
@@ -862,6 +895,7 @@ mod tests {
                 "hr_lowest",
                 "hrv_average",
                 "id",
+                "kind",
                 "light_s",
                 "readiness_score",
                 "rem_s",
@@ -960,6 +994,109 @@ mod tests {
                 mean: 45.0,
                 nights: 1
             })
+        );
+    }
+
+    /// A 45-minute bedtime with beats and one HRV event.
+    fn nap_rows(offset: i64, hr: f64) -> Vec<EventRow> {
+        let mut rows = vec![bedtime(offset, offset + 45 * 60)];
+        for k in 0..9 {
+            rows.push(ev(offset + k * 300, TAG_IBI, json!({ "hr_bpm": [hr, hr] })));
+        }
+        rows.push(ev(
+            offset,
+            TAG_HRV,
+            json!({ "hr_bpm": vec![hr; 9], "rmssd_ms": vec![40.0; 9], "interval_min": 5 }),
+        ));
+        rows
+    }
+
+    #[test]
+    fn a_daytime_nap_is_kept_apart_from_the_nights() {
+        const DAY: i64 = 86_400;
+        // Nights from 23:00 UTC; naps at 14:00 the days after.
+        let mut rows = vec![anchor()];
+        rows.extend(night_rows(0, 50.0, 60.0, 35.5));
+        rows.extend(nap_rows(15 * 3600, 64.0));
+        rows.extend(night_rows(DAY, 52.0, 58.0, 35.7));
+        rows.extend(nap_rows(DAY + 15 * 3600, 60.0));
+        rows.sort_by_key(|r| (r.3, r.0));
+        let t = Timeline::build(&rows);
+
+        let ids = |all: &[Night]| all.iter().map(|n| n.summary.id).collect::<Vec<_>>();
+        assert_eq!(ids(&t.nights), [T0, T0 + DAY]);
+        assert_eq!(ids(&t.naps), [T0 + 15 * 3600, T0 + DAY + 15 * 3600]);
+        assert!(t.nights.iter().all(|n| n.summary.kind == Kind::Night));
+        assert!(t.naps.iter().all(|n| n.summary.kind == Kind::Nap));
+
+        // A nap has what a night has, and is found by its id.
+        let nap = t.night(T0 + 15 * 3600).expect("served by id");
+        assert_eq!(nap.summary.time_in_bed_s, 45 * 60);
+        assert_eq!(nap.summary.hr_lowest, Some(64.0));
+        assert_eq!(nap.summary.hrv_average, Some(40.0));
+        assert_eq!(serde_json::to_value(nap).unwrap()["kind"], "nap");
+
+        // The second night's usual is the first night, not the nap between.
+        let b = &t.nights[1].summary.baselines;
+        assert_eq!(
+            b.hr_lowest,
+            Some(Baseline {
+                mean: 45.0,
+                nights: 1
+            })
+        );
+        assert_eq!(
+            b.total_sleep_s,
+            Some(Baseline {
+                mean: 28_800.0,
+                nights: 1
+            })
+        );
+        // And a nap's usual is its earlier naps.
+        assert_eq!(t.naps[0].summary.baselines, Baselines::default());
+        assert_eq!(
+            t.naps[1].summary.baselines.hr_lowest,
+            Some(Baseline {
+                mean: 64.0,
+                nights: 1
+            })
+        );
+
+        // By the day: the night that ended on it, and its nap.
+        let days: Vec<_> = t
+            .days
+            .iter()
+            .map(|d| (d.date.as_str(), d.night_s, d.naps, d.nap_s))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                ("2025-12-02", Some(28_800), 1, 2_700),
+                ("2025-12-03", Some(28_800), 1, 2_700),
+            ]
+        );
+        assert!(t.available.hr && t.available.hrv);
+
+        // Where 14:00 UTC is one in the morning, the same sleeps are short
+        // nights: nothing is a nap by its length alone.
+        let t = Timeline::build_with(&rows, &StageCache::default(), &|_| 11 * 3600);
+        assert_eq!((t.nights.len(), t.naps.len()), (4, 0));
+    }
+
+    #[test]
+    fn a_nap_alone_is_available_and_staged() {
+        let mut rows = vec![anchor()];
+        rows.extend(nap_rows(15 * 3600, 64.0));
+        let t = build(rows);
+        assert!(t.nights.is_empty());
+        assert_eq!(t.naps.len(), 1);
+        assert!(t.available.hr, "what a nap measured counts as available");
+        assert_eq!(t.days.len(), 1);
+        assert_eq!((t.days[0].night_s, t.days[0].naps), (None, 1));
+        assert_eq!(
+            t.pending.len(),
+            t.stage_keys.len(),
+            "a nap is staged as a night is"
         );
     }
 
@@ -1076,7 +1213,7 @@ mod tests {
         assert_eq!((n, published), (1, 1));
         assert_eq!(StageCache::load(&db), cache, "saved");
 
-        let t = Timeline::build_with(&rows, &cache);
+        let t = Timeline::build_with(&rows, &cache, &|_| 0);
         assert!(t.pending.is_empty());
         assert_eq!(t.available.stages, "estimated");
         let n = &t.nights[0];

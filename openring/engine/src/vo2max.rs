@@ -204,6 +204,7 @@ mod tests {
         let start = T0 + day * DAY;
         Summary {
             id: start,
+            kind: Default::default(),
             start_unix: start,
             end_unix: start + 8 * 3600,
             time_in_bed_s: 8 * 3600,
