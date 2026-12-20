@@ -46,6 +46,7 @@ button { font: inherit; }
 .row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; gap: 12px; }
 .row:first-of-type { border-top: 0; }
 .row span:last-child { color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+a.row { color: inherit; text-decoration: none; }
 .mono { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 13px; }
 .btn { display: block; width: 100%; text-align: center; padding: 13px; border-radius: 12px; font-weight: 600; font-size: 15px;
   background: var(--primary); color: var(--primary-ink); border: 0; cursor: pointer; margin-top: 8px; }

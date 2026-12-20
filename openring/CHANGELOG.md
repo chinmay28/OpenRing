@@ -6,6 +6,22 @@ is what will release it (as in CountRoster). New work goes under
 
 ## Unreleased
 
+- Daytime naps are told apart from your nights. A nap is a sleep of under
+  three hours in the daytime (its midpoint between 09:00 and 21:00); a long
+  sleep in the day (a night shift's) or a short one in the small hours is
+  still a night. "Last night" is now always a night, never the doze after
+  it: a night's page lists the naps of its day, and each nap opens on a
+  page of its own (stages, heart rate, HRV, temperature; no scores), with
+  arrows from nap to nap. Trends has the naps' own numbers for the range
+  (how many and on how many days, how long a nap lasts, when it usually
+  starts, nap time by day) and "Sleep in a day", the night and its naps
+  together. The nights' averages and "your usual" (lowest heart rate, HRV,
+  temperature, sleep) no longer count naps, nor does VO2 max's resting
+  heart rate; a nap's usual is your earlier naps. Nothing to set up: the
+  naps already synced are sorted the same way. HomeAPI gets naps as
+  `openring-nap-<id>` (earlier copies written as nights stay there).
+  API level 12.
+
 - The release workflow attaches its downloads to this repository's release:
   GitHub's CLI looked for it in upstream's (this repository is a fork), so
   v2026.12.243 was published without them.

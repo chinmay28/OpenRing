@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Activity, Api, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, SleepDay, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -9,7 +9,7 @@ const DAY = 86_400;
 export function summary(i: number, over: Partial<Summary> = {}): Summary {
   const start = T0 + i * DAY;
   return {
-    id: start, start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
+    id: start, kind: 'night', start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
     total_sleep_s: 7 * 3600 + 30 * 60, efficiency: 0.94,
     stages_source: 'ring', deep_s: 5400, light_s: 13_500, rem_s: 7 * 3600 + 30 * 60 - 5400 - 13_500, awake_s: 1800,
     sleep_score: 84, readiness_score: 79,
@@ -23,6 +23,38 @@ export function summary(i: number, over: Partial<Summary> = {}): Summary {
     },
     ...over,
   };
+}
+
+/** A 45-minute nap at 14:00 UTC on the day night `i` ended, as the engine sends one: no scores. */
+export function nap(i: number, over: Partial<Summary> = {}): Summary {
+  const start = T0 + i * DAY + 15 * 3600;
+  return summary(i, {
+    id: start, kind: 'nap', start_unix: start, end_unix: start + 45 * 60, time_in_bed_s: 45 * 60,
+    total_sleep_s: 40 * 60, efficiency: 0.89, deep_s: 0, light_s: 40 * 60, rem_s: 0, awake_s: 5 * 60,
+    sleep_score: null, readiness_score: null, hr_lowest: 58, hr_average: 61, hrv_average: 45,
+    temperature_deviation: null, spo2_average: null, breathing_dips_per_hour: null,
+    baselines: { hr_lowest: null, hrv_average: null, temperature: null, total_sleep_s: null },
+    ...over,
+  });
+}
+
+/** The engine's `days` for these nights and naps (UTC days, by where each ends). */
+export function sleepDays(nights: Summary[], naps: Summary[]): SleepDay[] {
+  const days = new Map<number, SleepDay>();
+  const dayOf = (s: Summary) => {
+    const start = Math.floor(s.end_unix / DAY) * DAY;
+    let d = days.get(start);
+    if (!d) {
+      d = { date: new Date(start * 1000).toISOString().slice(0, 10), start, night_s: null, naps: 0, nap_s: 0, total_s: 0 };
+      days.set(start, d);
+    }
+    return d;
+  };
+  const asleep = (s: Summary) => s.total_sleep_s ?? s.time_in_bed_s;
+  for (const n of nights) { const d = dayOf(n); d.night_s = (d.night_s ?? 0) + asleep(n); }
+  for (const n of naps) { const d = dayOf(n); d.naps += 1; d.nap_s += asleep(n); }
+  return [...days.values()].sort((a, b) => a.start - b.start)
+    .map((d) => ({ ...d, total_s: (d.night_s ?? 0) + d.nap_s }));
 }
 
 export function night(s: Summary, over: Partial<Night> = {}): Night {
@@ -119,13 +151,14 @@ export function features(): Features {
 }
 
 export class FakeApi implements Api {
-  list: NightList = { nights: [summary(0), summary(1), summary(2)], undated_nights: 0,
+  list: NightList = { nights: [summary(0), summary(1), summary(2)], naps: [],
+    days: sleepDays([summary(0), summary(1), summary(2)], []), undated_nights: 0,
     available: { stages: 'ring', estimating: 0, hr: true, hrv: true, temperature: true, spo2: true } };
   details = new Map<number, Night>();
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 11;
+  apiLevel = 12;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -141,9 +174,9 @@ export class FakeApi implements Api {
   async nights() { this.calls.push('nights'); return this.list; }
   async night(id: number) {
     this.calls.push(`night ${id}`);
-    const s = this.list.nights.find((n) => n.id === id);
+    const s = [...this.list.nights, ...this.list.naps].find((n) => n.id === id);
     if (!s) throw new ApiError(404, 'no such night');
-    return this.details.get(id) ?? night(s);
+    return this.details.get(id) ?? (s.kind === 'nap' ? night(s, { scores: { sleep: null, readiness: null }, spo2: null }) : night(s));
   }
   exported: Export | null = { name: 'openring-2026-12-18.sqlite', bytes: 73728 };
   async exportData() {

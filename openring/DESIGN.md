@@ -75,9 +75,12 @@ shape, make testing harder (the relay can be faked with a plain socket in
 ### Engine API (frozen like CountRoster's, pinned by tests)
 
 - `GET /api/health` → `{version, upstream_rev, api_level}`
-- `GET /api/nights` → `{nights, undated_nights, available}`; `GET /api/nights/:id`
-  (what this section first called capabilities is `available`; trends are
-  computed by the web client from the nights list)
+- `GET /api/nights` → `{nights, naps, days, undated_nights, available}`;
+  `GET /api/nights/:id` (what this section first called capabilities is
+  `available`; trends are computed by the web client from the nights list).
+  A short bedtime in the daytime is a nap (`engine/src/naps.rs`): `naps` has
+  the nights' shape but is never among them, `days` is each local day's
+  night, naps and total, and `/api/nights/:id` serves a nap by its id too
 - `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` (§10)
 - `GET /api/ring`, `POST /api/ring/sync`, `PATCH /api/ring/features`
 - `GET /api/live/hr` (server-sent events; closing the stream sends the ring OFF)
@@ -271,7 +274,8 @@ server (Settings), the engine copies its data there: after every sync and on
 an interval (15 min to a day, default an hour).
 
 - Entries, all in one category (default `openring`): `openring-night-<id>` for
-  the last 90 days of nights, `openring-latest` (ring facts and the last
+  the last 90 days of nights, `openring-nap-<id>` for their daytime naps (the
+  same shape, `kind: "nap"`), `openring-latest` (ring facts and the last
   night) and `openring-ring` (address and name, and the key only if the owner
   ticks "back up the key": HomeAPI has no auth, so that is opt-in).
 - Change-only: the engine keeps a digest of each entry it wrote and skips the

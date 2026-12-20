@@ -18,8 +18,12 @@ export interface Baselines {
   total_sleep_s: Baseline | null;
 }
 
+/** A bedtime is a night, or a daytime nap (`engine/src/naps.rs`): short, its midpoint from 09:00 to 21:00. */
+export type SleepKind = 'night' | 'nap';
+
 export interface Summary {
   id: number;
+  kind: SleepKind;
   start_unix: number;
   end_unix: number;
   time_in_bed_s: number;
@@ -114,9 +118,25 @@ export interface Available {
   spo2: boolean;
 }
 
+/** One local day's sleep: the nights that ended on it and its naps. Asleep where staged, else in bed. */
+export interface SleepDay {
+  /** Local date, `YYYY-MM-DD`; `start` is its midnight. */
+  date: string;
+  start: number;
+  /** Null when no night ended this day. */
+  night_s: number | null;
+  naps: number;
+  nap_s: number;
+  total_s: number;
+}
+
 export interface NightList {
-  /** Oldest first. */
+  /** Oldest first. Never a nap. */
   nights: Summary[];
+  /** Daytime naps, oldest first; their baselines are earlier naps'. */
+  naps: Summary[];
+  /** Only days with some sleep, oldest first. */
+  days: SleepDay[];
   undated_nights: number;
   available: Available;
 }
@@ -336,7 +356,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 11;
+export const API_LEVEL = 12;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {

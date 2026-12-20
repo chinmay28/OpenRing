@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import type { Body, Summary, Vo2Max, Weight } from '../api.ts';
+import type { Body, SleepDay, Summary, Vo2Max, Weight } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { Bars, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
 import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 import { stepsByDay } from './activity.tsx';
-import { day, duration, num, percent, signed } from '../format.ts';
+import { clock, day, duration, num, percent, signed } from '../format.ts';
+import { NapsCard } from './night.tsx';
 import { tempDelta, tempLabel } from '../units.ts';
 
 export const RANGES = [
@@ -45,7 +46,7 @@ const METRICS: Metric[] = [
     show: (v) => `${num(v)} ms`, color: 'var(--primary)' },
   { label: 'Temperature vs usual', value: (n) => n.temperature_deviation, baseline: () => 0,
     show: (v) => `${signed(v == null ? null : tempDelta(v))} ${tempLabel()}`, color: 'var(--warm)' },
-  { label: 'Sleep', value: (n) => n.total_sleep_s ?? n.time_in_bed_s,
+  { label: 'Night sleep', value: (n) => n.total_sleep_s ?? n.time_in_bed_s,
     baseline: (n) => n.baselines.total_sleep_s?.mean ?? null, show: duration, color: 'var(--light)' },
   { label: 'Blood oxygen', value: (n) => n.spo2_average, baseline: () => null, show: (v) => (v == null ? '—' : `${num(v, 1)}%`), color: 'var(--primary)' },
   { label: 'Breathing dips', value: (n) => n.breathing_dips_per_hour, baseline: () => null, show: (v) => (v == null ? '—' : `${num(v, 1)}/h`), color: 'var(--warm)' },
@@ -87,6 +88,77 @@ function StageMixCard(props: { nights: Summary[] }) {
         {mix.estimated > 0 && ` · ${mix.estimated === mix.nights ? 'all' : mix.estimated} estimated`}
       </div>
     </div>
+  );
+}
+
+/** The last `days` calendar days that have sleep, counting back from the newest. */
+export function lastSleepDays(all: SleepDay[], days: number): SleepDay[] {
+  const newest = all[all.length - 1];
+  if (!newest || !Number.isFinite(days)) return all;
+  return all.filter((d) => d.start > newest.start - days * 86_400);
+}
+
+/** What the naps of a range add up to; null without one. */
+export function napStats(naps: Summary[], days: SleepDay[]): {
+  count: number; napDays: number; days: number; mean_s: number; perDay_s: number; usualStart: number;
+} | null {
+  const count = days.reduce((a, d) => a + d.naps, 0);
+  if (count === 0 || days.length === 0) return null;
+  const total = days.reduce((a, d) => a + d.nap_s, 0);
+  // Naps are in the daytime, so the time of day never wraps: a plain mean.
+  const ofDay = (unix: number) => { const d = new Date(unix * 1000); return d.getHours() * 3600 + d.getMinutes() * 60; };
+  const starts = naps.map((n) => ofDay(n.start_unix));
+  return {
+    count,
+    napDays: days.filter((d) => d.naps > 0).length,
+    days: days.length,
+    mean_s: total / count,
+    perDay_s: total / days.length,
+    usualStart: starts.length ? starts.reduce((a, b) => a + b, 0) / starts.length : 0,
+  };
+}
+
+/** `14:05` from seconds into a day. */
+function timeOfDay(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Naps over the range: how often, how long, when; and the newest, each a link. */
+function NapTrends(props: { naps: Summary[]; days: SleepDay[] }) {
+  const from = props.days[0]?.start ?? Infinity;
+  const naps = props.naps.filter((n) => n.end_unix >= from);
+  const stats = napStats(naps, props.days);
+  if (!stats) {
+    return (
+      <div className="card">
+        <h2><span>Naps</span><span>none</span></h2>
+        <p className="sub">No daytime naps in this range.</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="card">
+        <h2><span>Naps</span><span>{stats.count} on {stats.napDays} of {stats.days} days</span></h2>
+        <Bars values={props.days.map((d) => d.nap_s)} color="var(--rem)" label="Nap time by day" fromZero />
+        <dl className="facts" aria-label="Nap details">
+          <div><dt>A nap lasts</dt><dd>{duration(stats.mean_s)}</dd></div>
+          <div><dt>Usually starts</dt><dd>{naps.length ? timeOfDay(stats.usualStart) : '—'}</dd></div>
+          <div><dt>Days with a nap</dt><dd>{percent(stats.napDays / stats.days)}</dd></div>
+          <div><dt>Nap sleep a day</dt><dd>{duration(stats.perDay_s)}</dd></div>
+        </dl>
+        <div className="note">
+          A nap is a sleep of under three hours in the daytime. Naps are kept out of the nights' numbers above.
+        </div>
+      </div>
+      <div className="card">
+        <h2><span>Sleep in a day</span><span>{duration(meanOf(props.days.map((d) => d.total_s)))}</span></h2>
+        <Bars values={props.days.map((d) => d.total_s)} color="var(--light)" label="Sleep in a day" fromZero />
+        <div className="note">{props.days.length} days · the night and that day's naps together</div>
+      </div>
+      <NapsCard naps={naps.slice(-5).reverse()} title={naps.length > 5 ? 'Latest naps' : 'Naps in this range'} />
+    </>
   );
 }
 
@@ -197,6 +269,7 @@ export function TrendsPage() {
   if (list.state !== 'ready') return <Page title="Trends"><Pending loaded={list} /></Page>;
   const nights = lastDays(list.data.nights, range);
   const newest = nights[nights.length - 1];
+  const sleepDays = lastSleepDays(list.data.days, range);
   return (
     <Page title="Trends">
       <div className="seg" role="tablist">
@@ -222,6 +295,7 @@ export function TrendsPage() {
           </div>
         );
       })}
+      {list.data.naps.length > 0 && <NapTrends naps={list.data.naps} days={sleepDays} />}
       <StepsCard days={range} />
       {vo2.state === 'ready' && <Vo2Card vo2={vo2.data} days={range} />}
       {body.state === 'ready' && <WeightCard body={body.data} days={range} />}

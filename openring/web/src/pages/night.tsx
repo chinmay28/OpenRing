@@ -1,14 +1,14 @@
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { Night, NightList, Spo2, Stages } from '../api.ts';
+import type { Night, NightList, Spo2, Stages, Summary } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { SCORES_NOTE, ScoreCard } from '../components/scores.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
-import { clock, duration, nightTitle, num, percent, signed, versus } from '../format.ts';
+import { clock, day, duration, nightTitle, num, percent, signed, versus } from '../format.ts';
 import { temp, tempDelta, tempLabel } from '../units.ts';
 import { AWAKE, DEEP, LIGHT, REM } from '../api.ts';
 
-/** `/` is the latest night, `/night/:id` any other. */
+/** `/` is the latest night, `/night/:id` any other, or a nap: naps are never among the nights. */
 export function NightPage() {
   const api = useApi();
   const { id } = useParams();
@@ -22,16 +22,56 @@ export function NightPage() {
     return () => clearTimeout(timer);
   }, [estimating, list, reload]);
   if (list.state !== 'ready') return <Page title="Last night"><Pending loaded={list} /></Page>;
-  const nights = list.data.nights;
-  if (nights.length === 0) return <Page title="Last night"><NoNights list={list.data} /></Page>;
-  const latest = nights[nights.length - 1]!;
-  const wanted = id === undefined ? latest.id : Number(id);
+  const { nights, naps } = list.data;
+  const latest = nights[nights.length - 1];
+  if (id === undefined && !latest) {
+    return (
+      <Page title="Last night">
+        <NoNights list={list.data} />
+        <NapsCard naps={naps} title="Naps" />
+      </Page>
+    );
+  }
+  const wanted = id === undefined ? latest!.id : Number(id);
+  const nap = naps.findIndex((n) => n.id === wanted);
+  if (nap >= 0) {
+    return (
+      <Page title="Nap">
+        <NightDetail id={wanted} prev={naps[nap - 1]?.id} next={naps[nap + 1]?.id} estimating={estimating} />
+      </Page>
+    );
+  }
   const index = nights.findIndex((n) => n.id === wanted);
   if (index < 0) return <Page title="Night"><p className="error" role="alert">No such night.</p></Page>;
   return (
     <Page title={index === nights.length - 1 ? 'Last night' : 'Night'}>
-      <NightDetail id={wanted} prev={nights[index - 1]?.id} next={nights[index + 1]?.id} estimating={estimating} />
+      <NightDetail id={wanted} prev={nights[index - 1]?.id} next={nights[index + 1]?.id} estimating={estimating}
+        naps={napsAfter(naps, nights, index)} />
     </Page>
+  );
+}
+
+/** The naps of the day a night ended: those after it and before the next night. */
+export function napsAfter(naps: Summary[], nights: Summary[], index: number): Summary[] {
+  const from = nights[index]?.end_unix ?? Infinity;
+  const to = nights[index + 1]?.start_unix ?? Infinity;
+  return naps.filter((n) => n.start_unix >= from && n.start_unix < to);
+}
+
+/** Naps, each a link to its own page (what a night's page has, without the scores). */
+export function NapsCard(props: { naps: Summary[]; title: string }) {
+  if (props.naps.length === 0) return null;
+  const total = props.naps.reduce((a, n) => a + (n.total_sleep_s ?? n.time_in_bed_s), 0);
+  return (
+    <div className="card">
+      <h2><span>{props.title}</span><span>{duration(total)}</span></h2>
+      {props.naps.map((n) => (
+        <Link className="row" key={n.id} to={`/night/${n.id}`}>
+          <span>{day(n.start_unix)} · {clock(n.start_unix)} – {clock(n.end_unix)}</span>
+          <span>{duration(n.total_sleep_s ?? n.time_in_bed_s)}{n.total_sleep_s != null ? ' asleep' : ' in bed'}</span>
+        </Link>
+      ))}
+    </div>
   );
 }
 
@@ -56,19 +96,23 @@ function NoNights(props: { list: NightList }) {
 /** How often the page looks again while stages are being estimated. */
 export const ESTIMATING_POLL_MS = 5000;
 
-function NightDetail(props: { id: number; prev: number | undefined; next: number | undefined; estimating: number }) {
+/** A night, or a nap: the arrows go to the next of the same kind. */
+function NightDetail(props: {
+  id: number; prev: number | undefined; next: number | undefined; estimating: number; naps?: Summary[];
+}) {
   const api = useApi();
   // A night still being staged is read again as the count goes down.
   const [night] = useLoad(() => api.night(props.id), [props.id, props.estimating]);
   if (night.state !== 'ready') return <Pending loaded={night} />;
   const n = night.data;
+  const what = n.kind === 'nap' ? 'nap' : 'night';
   return (
     <>
       <div className="card">
         <h2>
-          {props.prev !== undefined ? <Link to={`/night/${props.prev}`} aria-label="Earlier night">‹</Link> : <span />}
+          {props.prev !== undefined ? <Link to={`/night/${props.prev}`} aria-label={`Earlier ${what}`}>‹</Link> : <span />}
           <span>{nightTitle(n.start_unix, n.end_unix)}</span>
-          {props.next !== undefined ? <Link to={`/night/${props.next}`} aria-label="Later night">›</Link> : <span />}
+          {props.next !== undefined ? <Link to={`/night/${props.next}`} aria-label={`Later ${what}`}>›</Link> : <span />}
         </h2>
         <div className="big">{duration(n.total_sleep_s ?? n.time_in_bed_s)}</div>
         <div className="sub">
@@ -76,17 +120,18 @@ function NightDetail(props: { id: number; prev: number | undefined; next: number
         </div>
       </div>
       <Scores night={n} />
+      <NapsCard naps={props.naps ?? []} title="Naps that day" />
       <div className="card">
         <h2>
           <span>Sleep stages</span>
           {n.stages && <span className="tag">{n.stages.source === 'ring' ? 'from the ring' : 'estimated'}</span>}
         </h2>
-        {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} />}
+        {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} what={what} />}
       </div>
       <Vitals night={n} />
       {(n.series.hr.points.length > 0 || n.series.hrv.points.length > 0) && (
         <div className="card">
-          <h2><span>Heart rate &amp; HRV overnight</span></h2>
+          <h2><span>{n.kind === 'nap' ? 'Heart rate & HRV' : 'Heart rate & HRV overnight'}</span></h2>
           <TimeChart from={n.start_unix} to={n.end_unix} lines={[
             { points: n.series.hr.points, color: 'var(--heart)', label: 'Heart rate' },
             { points: n.series.hrv.points, color: 'var(--primary)', label: 'HRV' },
@@ -134,25 +179,28 @@ function Scores(props: { night: Night }) {
 function About(props: { night: Night }) {
   const n = props.night;
   const parts: string[] = [];
+  if (n.kind === 'nap') {
+    parts.push('A nap is a sleep of under three hours in the daytime. It is kept apart from your nights: it has no scores, and its “usual” is your earlier naps.');
+  }
   if (n.stages?.source === 'estimated') {
-    parts.push("Sleep stages are estimated by Open Ring from the night's heart beats, motion and temperature (upstream's sleep stager), not measured as in a sleep lab.");
+    parts.push(`Sleep stages are estimated by Open Ring from the ${n.kind === 'nap' ? "nap's" : "night's"} heart beats, motion and temperature (upstream's sleep stager), not measured as in a sleep lab.`);
   }
   if (n.scores.sleep || n.scores.readiness) parts.push(SCORES_NOTE);
   return parts.length ? <p className="note">{parts.join(' ')}</p> : null;
 }
 
-function NoStages(props: { estimating: number }) {
+function NoStages(props: { estimating: number; what: 'night' | 'nap' }) {
   if (props.estimating > 0) {
     return (
       <p className="sub" role="status">
-        Estimating sleep stages from the night's heart beats, motion and temperature
+        Estimating sleep stages from the {props.what}'s heart beats, motion and temperature
         ({props.estimating} night{props.estimating === 1 ? '' : 's'} to go)…
       </p>
     );
   }
   return (
     <p className="sub">
-      No sleep stages for this night: the ring sent no hypnogram, and it recorded too little
+      No sleep stages for this {props.what}: the ring sent no hypnogram, and it recorded too little
       heart rate, motion or temperature to estimate them.
     </p>
   );

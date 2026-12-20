@@ -817,7 +817,7 @@ fn homeapi_due(data: &DataDir, now: i64) -> bool {
     last.is_none_or(|t| now - t >= i64::from(config.every_minutes) * 60)
 }
 
-/// One push, start to end: the nights, the ring, what changed.
+/// One push, start to end: the nights and naps, the ring, what changed.
 fn push_homeapi_blocking(inner: &Inner) -> Result<homeapi::PushReport, HomeApiError> {
     let _busy = inner
         .homeapi_busy
@@ -834,6 +834,7 @@ fn push_homeapi_blocking(inner: &Inner) -> Result<homeapi::PushReport, HomeApiEr
         .timeline(&data.db_path())
         .map_err(HomeApiError::Engine)?;
     let nights: Vec<_> = timeline.nights.iter().map(|n| n.summary.clone()).collect();
+    let naps: Vec<_> = timeline.naps.iter().map(|n| n.summary.clone()).collect();
     let backup = data.ring()?.map(|r| homeapi::RingBackup {
         address: r.address,
         name: r.name,
@@ -846,7 +847,7 @@ fn push_homeapi_blocking(inner: &Inner) -> Result<homeapi::PushReport, HomeApiEr
         }
         b => b,
     };
-    let entries = homeapi::entries(&nights, &ring_facts(data), backup.as_ref());
+    let entries = homeapi::entries(&nights, &naps, &ring_facts(data), backup.as_ref());
     let mut pushed: homeapi::Pushed = data.read_json(HOMEAPI_STATE)?.unwrap_or_default();
     let result = homeapi::push(
         &remote,

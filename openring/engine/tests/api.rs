@@ -190,6 +190,8 @@ async fn nights_list_and_detail() {
         body,
         json!({
             "nights": [],
+            "naps": [],
+            "days": [],
             "undated_nights": 0,
             "available": { "stages": "pending", "estimating": 0, "hr": false, "hrv": false, "temperature": false, "spo2": false }
         })
@@ -218,6 +220,93 @@ async fn nights_list_and_detail() {
             "{path}"
         );
     }
+}
+
+/// A night and an afternoon doze, as the ring stores them: the nap is in
+/// its own list, with the nights' shape, and served by its id.
+#[tokio::test]
+async fn a_daytime_nap_is_listed_apart_from_the_nights() {
+    use oura_protocol::events::RingEvent;
+    const T0: i64 = 1_764_630_000; // 1 Dec 2025, 23:00 UTC
+    const DS0: u32 = 1_000_000;
+    let app = app();
+    let event = |tag: u8, name: &'static str, timestamp: u32, body: Vec<u8>| RingEvent {
+        tag,
+        name,
+        timestamp,
+        decoded: oura_protocol::events::decode_event_body(tag, &body),
+        body,
+    };
+    let bedtime = |from_s: u32, to_s: u32| {
+        let (start, end) = (DS0 + from_s * 10, DS0 + to_s * 10);
+        let body = [start.to_le_bytes(), end.to_le_bytes()].concat();
+        event(0x76, "bedtime_period", end + 600, body)
+    };
+    {
+        let store = oura_store::Store::open(app._dir.path().join("openring.sqlite")).unwrap();
+        // The ring's clock, set by the sync before the night.
+        let sync = event(0x42, "time_sync", DS0, (T0 as u32).to_le_bytes().to_vec());
+        for e in [
+            sync,
+            bedtime(0, 8 * 3600),
+            bedtime(15 * 3600, 15 * 3600 + 45 * 60),
+        ] {
+            assert!(store.insert_event("RNG", &e).unwrap());
+        }
+    }
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/nights", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Which of the two short sleeps is a nap depends on where the test runs
+    // (the daytime is local); eight hours never are.
+    let offset = openring_engine::localtime::utc_offset_s;
+    let (doze, doze_end) = (T0 + 15 * 3600, T0 + 15 * 3600 + 45 * 60);
+    let nap =
+        openring_engine::naps::kind(doze, doze_end, &offset) == openring_engine::naps::Kind::Nap;
+    let ids = |list: &Value| -> Vec<i64> {
+        let list = list.as_array().unwrap();
+        list.iter().map(|n| n["id"].as_i64().unwrap()).collect()
+    };
+    if nap {
+        assert_eq!(ids(&body["nights"]), [T0]);
+        assert_eq!(ids(&body["naps"]), [doze]);
+        assert_eq!(body["naps"][0]["kind"], "nap");
+        assert_eq!(body["naps"][0]["time_in_bed_s"], 45 * 60);
+        assert_eq!(body["naps"][0]["sleep_score"], Value::Null);
+    } else {
+        assert_eq!(ids(&body["nights"]), [T0, doze]);
+        assert_eq!(ids(&body["naps"]), Vec::<i64>::new());
+    }
+    assert_eq!(body["nights"][0]["kind"], "night");
+    let days = body["days"].as_array().unwrap();
+    let naps: u64 = days.iter().map(|d| d["naps"].as_u64().unwrap()).sum();
+    let total: i64 = days.iter().map(|d| d["total_s"].as_i64().unwrap()).sum();
+    assert_eq!(naps, u64::from(nap));
+    assert_eq!(total, 8 * 3600 + 45 * 60, "every sleep is in some day");
+    let keys: Vec<&str> = days[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        ["date", "nap_s", "naps", "night_s", "start", "total_s"]
+    );
+
+    // By its id, whichever list it is in.
+    let (status, one) = call(
+        &app,
+        As::Page,
+        Method::GET,
+        &format!("/api/nights/{doze}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one["kind"], if nap { "nap" } else { "night" });
+    assert_eq!(one["end_unix"], doze_end);
+    assert!(one["series"].is_object() && one["scores"].is_object());
 }
 
 /// Read Server-Sent Events from `path` until `enough` says so (or 5 s).
@@ -346,7 +435,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 11);
+    assert_eq!(body["api_level"], 12);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
