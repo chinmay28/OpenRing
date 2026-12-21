@@ -28,6 +28,14 @@
     <string name="setup_restore">Restore</string>
     <string name="setup_restored">Restored the ring and its key.</string>
     <string name="setup_restored_no_key">Restored the ring. Its key wasn’t copied: pair it or import its key.</string>
+    <string name="setup_data_title">Coming back · Restore your data</string>
+    <string name="setup_data_body">If you exported the database before (openring-….sqlite), pick the file: its nights and everything else in it come back. The ring\'s key isn\'t in an export, so set the ring up as well, above or from HomeAPI.</string>
+    <string name="setup_data">Restore from an export</string>
+    <string name="setup_data_working">Restoring your data…</string>
+    <string name="setup_data_restored">Restored %1$s records. Set the ring up to open the app.</string>
+    <string name="setup_data_restored_ready">Restored %1$s records.</string>
+    <string name="setup_data_nothing_new">Everything in that file is already here.</string>
+    <string name="setup_data_unreadable">That file can\'t be read.</string>
     <string name="setup_server_title">Or · Use a server</string>
     <string name="setup_server_body">If the ring syncs to a computer running `openring serve`, show its pages here instead: nothing runs on this phone. The token is what `openring token` prints on that computer.</string>
     <string name="setup_server_hint">192.168.1.20 or http://pi.local:8788</string>

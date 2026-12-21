@@ -64,8 +64,22 @@ done
 (cd "$openring" && cargo build --locked --bin openring-engine)
 
 cd "$android"
-./gradlew --no-daemon \
-  -Popenring.versionName="${v[0]#v}" \
-  -Popenring.versionCode="${v[1]}" \
-  -Popenring.upstreamRev="${v[2]}" \
-  "${@:-assembleDebug}"
+# Maven Central now and then answers a shared address (a CI runner's) with
+# 429, too many requests, while Gradle fetches dependencies. That is not the
+# build's failure: wait and try again, twice. Anything else fails at once.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+for attempt in 1 2 3; do
+  if ./gradlew --no-daemon \
+    -Popenring.versionName="${v[0]#v}" \
+    -Popenring.versionCode="${v[1]}" \
+    -Popenring.upstreamRev="${v[2]}" \
+    "${@:-assembleDebug}" 2>&1 | tee "$log"; then
+    exit 0
+  fi
+  if [[ "$attempt" == 3 ]] || ! grep -q "status code 429" "$log"; then
+    exit 1
+  fi
+  echo "build-android: the package registry is rate-limiting (429); again in $((attempt * 60)) s" >&2
+  sleep "$((attempt * 60))"
+done

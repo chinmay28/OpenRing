@@ -153,6 +153,43 @@
                     android:text="@string/setup_restore" />
             </LinearLayout>
 
+            <!-- Coming back after a reset or a reinstall: the data, from an export. -->
+            <LinearLayout
+                style="@style/OpenRing.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp">
+
+                <TextView
+                    style="@style/OpenRing.CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_data_title" />
+
+                <TextView
+                    style="@style/OpenRing.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/setup_data_body" />
+
+                <Button
+                    android:id="@+id/restore_data"
+                    style="@style/OpenRing.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/setup_data" />
+
+                <TextView
+                    android:id="@+id/data_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
             <!-- Or no ring on this phone at all: a server's pages (`openring serve`). -->
             <LinearLayout
                 style="@style/OpenRing.Card"

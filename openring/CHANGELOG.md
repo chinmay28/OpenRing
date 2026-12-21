@@ -4,6 +4,16 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## v2026.12.249
+
+- Restore your data from the first screen. A new card there, "Coming back ·
+  Restore your data", takes an exported database and brings its nights and
+  everything else back before the ring is set up: after a reset or a
+  reinstall that screen is where you land, and the restore was only in
+  Settings, behind the ring's setup. The ring's key is not in an export, so
+  the ring is still set up as before (found and paired, its key file
+  imported, or restored from HomeAPI); in either order.
+
 ## v2026.12.248
 
 - Restore from an export. Settings → Your data → "Restore from an export"
