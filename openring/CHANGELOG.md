@@ -4,6 +4,13 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## v2026.12.250
+
+- The same app as v2026.12.249, whose release was published without its
+  APK: Maven Central refused the build's downloads (429, too many requests)
+  three times over. The Android build now asks Google's mirror of Maven
+  Central first, and the build script waits and tries again on that answer.
+
 ## v2026.12.249
 
 - Restore your data from the first screen. A new card there, "Coming back ·
