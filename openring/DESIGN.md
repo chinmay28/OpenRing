@@ -196,10 +196,19 @@ plus `openring-linux-arm64`.
   where the owner picks (Android's "save to" screen: the phone, a card, a
   cloud folder) or handed to the share sheet through a FileProvider limited
   to that folder; a browser downloads it.
+- **The first screen is one thing at a time.** A welcome page offers three
+  ways in: set a ring up, restore from a backup, use a server. Each leads
+  to pages with a single task and a way back: find the ring, then pair it
+  (or import its key), with the reset a page off the pairing step;
+  restoring (the data from an export, the ring from HomeAPI); the server.
+  Which page shows and where back leads is `SetupFlow` (`:core`, pure,
+  tested): the way walked so far, a page never on it twice, kept across a
+  rotation. With a ring and its key the welcome page becomes the way into
+  the app. "Use a server" from Settings opens on the server's page alone.
 - **A ring that won't pair.** A ring set up before keeps its key until it
   is reset to factory settings; an install that lost the key (the app was
   removed, the key not copied to HomeAPI) can only pair after that. The
-  first screen tells the ring to reset over Bluetooth
+  first screen's reset page tells the ring to reset over Bluetooth
   (`POST /_engine/factory-reset`, the shell's, after its dialog), with the
   key when there is one. Without it the command is still sent and the
   answer says so (`authenticated: false`): upstream's notes are that a ring

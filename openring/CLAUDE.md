@@ -180,6 +180,7 @@ cd web && npm ci && npx tsc --noEmit && npm test && npm run build
 | `RelayLink` | keeps one WebSocket to the current engine's `/_engine/link`, with backoff; everything on its single-threaded executor (`post {}` for GATT callbacks) |
 | `EngineCommand`, `Ready`, `EngineProcess` | the launcher contract with `launcher.rs`; change both together |
 | `EngineClient`, `SyncRunner` | the shell's bearer calls; one sync start to end. `importData` sends an export as it is read (chunked), for the first screen's restore |
+| `SetupFlow` | the first screen's pages (`Welcome`, `Find`, `Key`, `Reset`, `Restore`, `Server`) and the way between them: the pages walked so far, a page never on it twice (`open` goes back to one already there), `back`, `home`, and `save`/`restore` for a rotation. `SetupActivity` shows `page` and decides nothing; a new page gets its place here and a test |
 | `Pages` | which URLs the WebView keeps (the engine's origin) and which open in the browser |
 | `RingGatt` (`:app`) | `RelayClient.Gatt` over `BluetoothGatt`: bond, LE connect, MTU, CCCD, write with response; every callback posted to the relay thread, stale ones dropped by generation |
 | `EngineHost` (`:app`) | one engine and one relay for the process; restarts on a timezone change, stops on a server |

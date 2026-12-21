@@ -34,6 +34,7 @@ import io.github.chinmay28.openring.core.Endpoint
 import io.github.chinmay28.openring.core.EngineClient
 import io.github.chinmay28.openring.core.Exports
 import io.github.chinmay28.openring.core.Pages
+import io.github.chinmay28.openring.core.SetupFlow
 
 /**
  * The app's screens: the web client the engine serves, in a WebView that
@@ -347,7 +348,10 @@ class MainActivity : ComponentActivity() {
             when (ModeStore.read(this@MainActivity).switch) {
                 AppMode.Switch.ToPhone -> toPhone()
                 AppMode.Switch.ToServer -> toServer()
-                AppMode.Switch.AskForServer -> startActivity(Intent(this@MainActivity, SetupActivity::class.java))
+                AppMode.Switch.AskForServer -> startActivity(
+                    Intent(this@MainActivity, SetupActivity::class.java)
+                        .putExtra(SetupActivity.EXTRA_PAGE, SetupFlow.Page.Server.name),
+                )
             }
         }
 

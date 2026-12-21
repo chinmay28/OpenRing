@@ -1,52 +1,159 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- The first screen: a welcome page with three ways in, then one thing to
+     do on a page. Every page is here, one of them shown (SetupFlow says
+     which); a page's last button sits at the bottom of the screen. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
 
+    <!-- The way back, and where in setting a ring up this page is. Not on the welcome page. -->
     <LinearLayout
+        android:id="@+id/header"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="24dp">
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="24dp"
+        android:visibility="gone">
 
-        <ImageView
+        <ImageButton
+            android:id="@+id/back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/setup_back"
+            android:src="@drawable/ic_back" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/step"
+            style="@style/OpenRing.Step"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:adjustViewBounds="true"
-            android:importantForAccessibility="no"
-            android:scaleType="centerCrop"
-            android:src="@drawable/hero" />
+            android:layout_height="wrap_content">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp">
-
-            <TextView
-                style="@style/OpenRing.Title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/app_name" />
-
-            <TextView
-                style="@style/OpenRing.Body"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/tagline" />
-
+            <!-- Welcome: set a ring up, come back, or use a server. Once a ring is set up, the way in. -->
             <LinearLayout
-                android:id="@+id/find_card"
-                style="@style/OpenRing.Card"
+                android:id="@+id/page_welcome"
+                style="@style/OpenRing.Page"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp">
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingTop="0dp">
+
+                <!-- Edge to edge: out over the page's margins. -->
+                <ImageView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="-24dp"
+                    android:layout_marginEnd="-24dp"
+                    android:layout_marginBottom="28dp"
+                    android:adjustViewBounds="true"
+                    android:importantForAccessibility="no"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/hero" />
 
                 <TextView
-                    style="@style/OpenRing.CardTitle"
+                    android:id="@+id/welcome_title"
+                    style="@style/OpenRing.Title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_name" />
+
+                <TextView
+                    android:id="@+id/welcome_body"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/tagline" />
+
+                <TextView
+                    android:id="@+id/welcome_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:visibility="gone" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:minHeight="28dp" />
+
+                <Button
+                    android:id="@+id/done"
+                    style="@style/OpenRing.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="@string/setup_done"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/start"
+                    style="@style/OpenRing.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_start" />
+
+                <!-- The same, once a ring is set up: no longer the main thing to do. -->
+                <Button
+                    android:id="@+id/start_again"
+                    style="@style/OpenRing.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_start_again"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/coming_back"
+                    style="@style/OpenRing.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/setup_coming_back" />
+
+                <Button
+                    android:id="@+id/use_server"
+                    style="@style/OpenRing.Link"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/setup_use_server" />
+
+                <include layout="@layout/footer" />
+            </LinearLayout>
+
+            <!-- Step 1: pick the ring. -->
+            <LinearLayout
+                android:id="@+id/page_find"
+                style="@style/OpenRing.Page"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/OpenRing.Title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/setup_find_title" />
@@ -55,36 +162,41 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/setup_find_body" />
+
+                <TextView
+                    android:id="@+id/find_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:visibility="gone" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:minHeight="28dp" />
 
                 <Button
                     android:id="@+id/find"
                     style="@style/OpenRing.Button"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
                     android:text="@string/setup_find" />
-
-                <TextView
-                    android:id="@+id/found"
-                    style="@style/OpenRing.Body"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:fontFamily="monospace"
-                    android:visibility="gone" />
             </LinearLayout>
 
+            <!-- Step 2: give it a key. -->
             <LinearLayout
-                android:id="@+id/key_card"
-                style="@style/OpenRing.Card"
+                android:id="@+id/page_key"
+                style="@style/OpenRing.Page"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp">
+                android:layout_height="match_parent"
+                android:visibility="gone">
 
                 <TextView
-                    style="@style/OpenRing.CardTitle"
+                    style="@style/OpenRing.Title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/setup_key_title" />
@@ -93,15 +205,57 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/setup_key_body" />
+
+                <!-- The ring it is about, and the way to pick another. -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="6dp">
+
+                    <TextView
+                        android:id="@+id/found"
+                        style="@style/OpenRing.Body"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/openring_text" />
+
+                    <Button
+                        android:id="@+id/find_another"
+                        style="@style/OpenRing.Link"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/setup_find_another" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/key_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:visibility="gone" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:minHeight="28dp" />
 
                 <Button
                     android:id="@+id/pair"
                     style="@style/OpenRing.Button"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:enabled="false"
                     android:text="@string/setup_pair" />
 
                 <Button
@@ -110,18 +264,28 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
+                    android:enabled="false"
                     android:text="@string/setup_import" />
+
+                <Button
+                    android:id="@+id/wont_pair"
+                    style="@style/OpenRing.Link"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/setup_wont_pair" />
             </LinearLayout>
 
             <!-- A ring that still has its old key: reset it, so it can be paired. -->
             <LinearLayout
-                style="@style/OpenRing.Card"
+                android:id="@+id/page_reset"
+                style="@style/OpenRing.Page"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp">
+                android:layout_height="match_parent"
+                android:visibility="gone">
 
                 <TextView
-                    style="@style/OpenRing.CardTitle"
+                    style="@style/OpenRing.Title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/setup_reset_title" />
@@ -130,15 +294,16 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/setup_reset_body" />
 
                 <Button
                     android:id="@+id/reset_ring"
-                    style="@style/OpenRing.Button.Secondary"
+                    style="@style/OpenRing.Button"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="20dp"
+                    android:enabled="false"
                     android:text="@string/setup_reset" />
 
                 <TextView
@@ -146,26 +311,40 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="14dp"
                     android:visibility="gone" />
 
-                <TextView
-                    style="@style/OpenRing.Body"
+                <LinearLayout
+                    style="@style/OpenRing.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/setup_reset_dock" />
+                    android:layout_marginTop="20dp">
+
+                    <TextView
+                        style="@style/OpenRing.CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/setup_reset_dock_title" />
+
+                    <TextView
+                        style="@style/OpenRing.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/setup_reset_dock" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Moving phones: the ring's setup back from a HomeAPI copy. -->
+            <!-- Coming back after a reinstall or on a new phone: the data, and the ring. -->
             <LinearLayout
-                style="@style/OpenRing.Card"
+                android:id="@+id/page_restore"
+                style="@style/OpenRing.Page"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp">
+                android:layout_height="match_parent"
+                android:visibility="gone">
 
                 <TextView
-                    style="@style/OpenRing.CardTitle"
+                    style="@style/OpenRing.Title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/setup_restore_title" />
@@ -174,75 +353,106 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/setup_restore_body" />
 
-                <EditText
-                    android:id="@+id/homeapi_url"
+                <!-- The data, from an exported database. -->
+                <LinearLayout
+                    style="@style/OpenRing.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:autofillHints="url"
-                    android:hint="@string/setup_restore_hint"
-                    android:inputType="textUri"
-                    android:textColor="@color/openring_text"
-                    android:textColorHint="@color/openring_muted" />
+                    android:layout_marginTop="20dp">
 
-                <Button
-                    android:id="@+id/restore"
-                    style="@style/OpenRing.Button.Secondary"
+                    <TextView
+                        style="@style/OpenRing.CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/setup_data_title" />
+
+                    <TextView
+                        style="@style/OpenRing.Body"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/setup_data_body" />
+
+                    <Button
+                        android:id="@+id/restore_data"
+                        style="@style/OpenRing.Button"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="@string/setup_data" />
+
+                    <TextView
+                        android:id="@+id/data_status"
+                        style="@style/OpenRing.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- The ring's setup, from a HomeAPI copy. -->
+                <LinearLayout
+                    style="@style/OpenRing.Card"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/setup_restore" />
+                    android:layout_marginTop="14dp">
+
+                    <TextView
+                        style="@style/OpenRing.CardTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/setup_homeapi_title" />
+
+                    <TextView
+                        style="@style/OpenRing.Body"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/setup_homeapi_body" />
+
+                    <EditText
+                        android:id="@+id/homeapi_url"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:autofillHints="url"
+                        android:hint="@string/setup_homeapi_hint"
+                        android:inputType="textUri"
+                        android:minHeight="48dp"
+                        android:textColor="@color/openring_text"
+                        android:textColorHint="@color/openring_muted" />
+
+                    <Button
+                        android:id="@+id/restore"
+                        style="@style/OpenRing.Button.Secondary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/setup_homeapi" />
+
+                    <TextView
+                        android:id="@+id/homeapi_status"
+                        style="@style/OpenRing.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Coming back after a reset or a reinstall: the data, from an export. -->
+            <!-- No ring on this phone at all: a server's pages (`openring serve`). -->
             <LinearLayout
-                style="@style/OpenRing.Card"
+                android:id="@+id/page_server"
+                style="@style/OpenRing.Page"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp">
+                android:layout_height="match_parent"
+                android:visibility="gone">
 
                 <TextView
-                    style="@style/OpenRing.CardTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/setup_data_title" />
-
-                <TextView
-                    style="@style/OpenRing.Body"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="@string/setup_data_body" />
-
-                <Button
-                    android:id="@+id/restore_data"
-                    style="@style/OpenRing.Button.Secondary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/setup_data" />
-
-                <TextView
-                    android:id="@+id/data_status"
-                    style="@style/OpenRing.Body"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:visibility="gone" />
-            </LinearLayout>
-
-            <!-- Or no ring on this phone at all: a server's pages (`openring serve`). -->
-            <LinearLayout
-                style="@style/OpenRing.Card"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp">
-
-                <TextView
-                    style="@style/OpenRing.CardTitle"
+                    style="@style/OpenRing.Title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/setup_server_title" />
@@ -251,17 +461,18 @@
                     style="@style/OpenRing.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/setup_server_body" />
 
                 <EditText
                     android:id="@+id/server_address"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="20dp"
                     android:autofillHints="url"
                     android:hint="@string/setup_server_hint"
                     android:inputType="textUri"
+                    android:minHeight="48dp"
                     android:textColor="@color/openring_text"
                     android:textColorHint="@color/openring_muted" />
 
@@ -274,36 +485,27 @@
                     android:fontFamily="monospace"
                     android:hint="@string/setup_server_token_hint"
                     android:inputType="textPassword"
+                    android:minHeight="48dp"
                     android:textColor="@color/openring_text"
                     android:textColorHint="@color/openring_muted" />
 
+                <!-- Under the fields, not at the bottom: the keyboard is up while they are typed in. -->
                 <Button
                     android:id="@+id/connect"
-                    style="@style/OpenRing.Button.Secondary"
+                    style="@style/OpenRing.Button"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="20dp"
                     android:text="@string/setup_server_connect" />
+
+                <TextView
+                    android:id="@+id/server_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:visibility="gone" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/status"
-                style="@style/OpenRing.Body"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/done"
-                style="@style/OpenRing.Button"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:enabled="false"
-                android:text="@string/setup_done" />
-
-            <include layout="@layout/footer" />
-        </LinearLayout>
-    </LinearLayout>
-</ScrollView>
+        </FrameLayout>
+    </ScrollView>
+</LinearLayout>

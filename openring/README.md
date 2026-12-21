@@ -100,10 +100,12 @@ OPENRING_ENGINE=http://127.0.0.1:8788 npm run dev   # proxies /api to a running 
 - `:core` (plain Kotlin, JVM-tested): the relay's wire format and state
   machine (`RelayWire`, `RelayClient`, `RelayLink`), the launcher contract
   (`EngineCommand`, `Ready`, `EngineProcess`), the engine's HTTP client and
-  `SyncRunner`. `RealEngineTest` runs the real engine through all of it, with
-  a fake GATT playing a scripted ring.
-- `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (companion
-  device pairing, pair a reset ring, import a key or restore from HomeAPI),
+  `SyncRunner`, and the first screen's pages (`SetupFlow`). `RealEngineTest`
+  runs the real engine through all of it, with a fake GATT playing a
+  scripted ring.
+- `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (a welcome page, then a
+  page a task: companion device pairing, pair a ring or import its key,
+  reset it, restore from an export or HomeAPI, use a server),
   `MainActivity` (a WebView locked to the engine's origin, or to a server's
   in server mode), `SyncWorker` (every 3 hours, hourly on the charger) and
   `KeystoreSeal` (the ring's key, sealed with a Keystore key).
