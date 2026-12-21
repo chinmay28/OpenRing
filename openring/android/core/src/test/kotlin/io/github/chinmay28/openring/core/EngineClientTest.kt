@@ -64,6 +64,28 @@ class EngineClientTest {
     }
 
     @Test
+    fun sendsAnExportBackAsItIsRead() {
+        server.enqueue(MockResponse().setBody("""{"added":2,"events":2}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":"that file isn't an Open Ring database export (not a SQLite database)"}"""),
+        )
+        // Larger than one chunk, and not text.
+        val export = ByteArray(200_000) { (it % 251).toByte() }
+        assertEquals("""{"added":2,"events":2}""", client.importData(export.inputStream()).orThrow().body)
+        val req = server.takeRequest()
+        assertEquals("POST /api/data/import", "${req.method} ${req.path}")
+        assertEquals("Bearer the-secret", req.getHeader("Authorization"))
+        assertEquals("application/octet-stream", req.getHeader("Content-Type"))
+        assertEquals("chunked", req.getHeader("Transfer-Encoding"))
+        assertTrue(export.contentEquals(req.body.readByteArray()))
+
+        val refused = client.importData("words".byteInputStream())
+        assertFalse(refused.ok)
+        assertEquals("that file isn't an Open Ring database export (not a SQLite database)", refused.error)
+    }
+
+    @Test
     fun stringsAreEscaped() {
         assertEquals("\"a\\\"b\\\\c\\u000a\"", EngineClient.json("a\"b\\c\n"))
     }

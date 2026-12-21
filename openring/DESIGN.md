@@ -204,7 +204,10 @@ plus `openring-linux-arm64`.
   are not part of it (HomeAPI's restore, or the first screen, brings those).
   The export's events keep their capture times, so the ring's clock dates
   them as before; this install's own sync cursor is kept, and a ring it has
-  never synced starts from the beginning on its next sync.
+  never synced starts from the beginning on its next sync. Two ways in:
+  Settings (the page uploads the file) and the first screen (the shell
+  sends it with its bearer), where someone coming back to an empty app
+  looks first; it needs no ring set up.
 - **Background sync.** A `SyncWorker` runs every 3 hours while the battery
   isn't low, and hourly while charging (`SyncSchedule`). It starts a short foreground
   service (type `connectedDevice`) while draining. The drain resumes at the store cursor, so a sync that gets killed

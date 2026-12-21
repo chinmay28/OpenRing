@@ -1,6 +1,7 @@
 package io.github.chinmay28.openring.core
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 
@@ -65,14 +66,40 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
     /** Forget the phone's steps (sharing turned off): 204. */
     fun deletePhoneSteps(): Reply = request("DELETE", "/_engine/phone-steps")
 
-    private fun request(method: String, path: String, body: String? = null, readTimeoutMillis: Int = 30_000): Reply {
+    /**
+     * Add the records of an exported database to the engine's (the first
+     * screen's restore; the page does the same from Settings). The file is
+     * sent as it is read, never held whole: 200 `{"added": …, "events": …}`,
+     * 400 it isn't an export, 409 the ring is busy. The engine answers once
+     * it has merged it, which takes a while for years of records.
+     */
+    fun importData(export: InputStream): Reply = request(
+        "POST",
+        "/api/data/import",
+        readTimeoutMillis = 600_000,
+        upload = export,
+    )
+
+    private fun request(
+        method: String,
+        path: String,
+        body: String? = null,
+        readTimeoutMillis: Int = 30_000,
+        upload: InputStream? = null,
+    ): Reply {
         val conn = URI(endpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
             conn.connectTimeout = 5_000
             conn.readTimeout = readTimeoutMillis
             conn.setRequestProperty("Authorization", "Bearer ${endpoint.secret}")
-            if (body != null) {
+            if (upload != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                // Chunked: the connection doesn't buffer a file it can't see the end of.
+                conn.setChunkedStreamingMode(UPLOAD_CHUNK)
+                conn.outputStream.use { upload.copyTo(it, UPLOAD_CHUNK) }
+            } else if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(body.toByteArray()) }
@@ -86,6 +113,8 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
     }
 
     companion object {
+        private const val UPLOAD_CHUNK = 64 * 1024
+
         private val errorField = Regex("\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
 
         private fun String.unescape() = replace("\\\"", "\"").replace("\\\\", "\\")

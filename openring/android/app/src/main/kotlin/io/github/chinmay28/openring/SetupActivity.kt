@@ -27,6 +27,7 @@ import io.github.chinmay28.openring.core.Origin
 import io.github.chinmay28.openring.core.ServerCheck
 import io.github.chinmay28.openring.core.Ring
 import org.json.JSONObject
+import java.text.NumberFormat
 import java.util.regex.Pattern
 
 /**
@@ -35,6 +36,9 @@ import java.util.regex.Pattern
  * background later), then give it a key — pair a factory-reset ring, or
  * import the key file `oura pair` wrote; or restore both from a HomeAPI
  * copy an earlier install made. Done once the engine has both.
+ * Coming back after a reset or a reinstall, the data itself is restored
+ * here too, from an exported database: the engine merges it, with or
+ * without a ring set up yet.
  * Or no ring on the phone at all: connect to a server (`openring serve`)
  * and show its pages ([AppMode.Server]).
  */
@@ -46,6 +50,8 @@ class SetupActivity : ComponentActivity() {
     private lateinit var done: Button
     private lateinit var found: TextView
     private lateinit var status: TextView
+    private lateinit var restoreData: Button
+    private lateinit var dataStatus: TextView
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (Build.VERSION.SDK_INT >= 31 && granted[Manifest.permission.BLUETOOTH_CONNECT] == false) {
@@ -64,6 +70,10 @@ class SetupActivity : ComponentActivity() {
         if (uri != null) importKey(uri)
     }
 
+    private val dataFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) restoreData(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup)
@@ -79,6 +89,10 @@ class SetupActivity : ComponentActivity() {
         pair.setOnClickListener { pairRing() }
         importKey.setOnClickListener { keyFile.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.restore).setOnClickListener { restore() }
+        restoreData = findViewById(R.id.restore_data)
+        dataStatus = findViewById(R.id.data_status)
+        // Any type: phones disagree on what a `.sqlite` file is.
+        restoreData.setOnClickListener { dataFile.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.connect).setOnClickListener { connect() }
         ModeStore.read(this).address?.let { findViewById<EditText>(R.id.server_address).setText(it) }
         done.setOnClickListener {
@@ -181,6 +195,35 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    /** Send an exported database to the engine, which adds its records to its own. */
+    private fun restoreData(uri: Uri) {
+        sayData(getString(R.string.setup_data_working))
+        restoreData.isEnabled = false
+        background(io, {
+            val export = contentResolver.openInputStream(uri) ?: return@background null
+            export.use { EngineClient(engine()).importData(it) }
+        }) { r ->
+            restoreData.isEnabled = true
+            r.onSuccess { reply ->
+                when {
+                    reply == null -> sayData(getString(R.string.setup_data_unreadable), error = true)
+                    !reply.ok -> sayData(reply.error, error = true)
+                    else -> {
+                        val added = runCatching { JSONObject(reply.body).getLong("added") }.getOrDefault(0)
+                        val count = NumberFormat.getIntegerInstance().format(added)
+                        sayData(
+                            when {
+                                added == 0L -> getString(R.string.setup_data_nothing_new)
+                                done.isEnabled -> getString(R.string.setup_data_restored_ready, count)
+                                else -> getString(R.string.setup_data_restored, count)
+                            },
+                        )
+                    }
+                }
+            }.onFailure { sayData(it.message, error = true) }
+        }
+    }
+
     /** Check the server and its token, then run on it: nothing is saved until it answers. */
     private fun connect() {
         val origin = Origin.parse(findViewById<EditText>(R.id.server_address).text.toString())
@@ -219,6 +262,13 @@ class SetupActivity : ComponentActivity() {
         status.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
         status.text = message
         status.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
+    }
+
+    /** What became of a restore, said in its own card: the page's status is a screen away. */
+    private fun sayData(message: String?, error: Boolean = false) {
+        dataStatus.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
+        dataStatus.text = message
+        dataStatus.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
     }
 
     private fun neededPermissions(): Array<String> = buildList {
