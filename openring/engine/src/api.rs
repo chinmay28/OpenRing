@@ -21,6 +21,7 @@
 //! | `POST /api/data/redecode` | decode stored events again: 200 `{decoded, total}`, 400 before the first sync, 409 while the ring is busy |
 //! | `POST /api/data/export` | copy the database for the owner: 200 `{name, bytes}`, 404 before the first sync |
 //! | `GET /api/data/export/{name}` | that copy, as a download: 404 unless it is the current export |
+//! | `POST /api/data/import` | an export, as the body: its records added to the database. 200 `{added, events}`, 400 if it isn't one, 409 while the ring is busy, 413 over `import::MAX_BYTES` |
 //! | `GET /api/live/hr` | Server-Sent Events: `status`, then `beat`s; the stream stops when the last listener leaves |
 //! | `GET /api/homeapi` | the HomeAPI copy: settings (password redacted) and the last push |
 //! | `PUT /api/homeapi` | copy to a HomeAPI (`url`, `category`, `every_minutes`, `backup_key`): 200 with its version, 400 if invalid, 502 if it doesn't answer as a HomeAPI |
@@ -91,6 +92,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/data/redecode", post(redecode))
         .route("/api/data/export", post(export))
         .route("/api/data/export/{name}", get(export_file))
+        .route("/api/data/import", post(import))
         .route("/api/live/hr", get(live_hr))
         .route(
             "/api/homeapi",
@@ -329,6 +331,50 @@ async fn export_file(State(s): State<AppState>, Path(name): Path<String>) -> Res
             .into_response(),
         Err(_) => error(StatusCode::NOT_FOUND, "no such export"),
     }
+}
+
+/// An export, sent back: straight to a file (it may be far larger than
+/// memory should hold), then merged.
+async fn import(State(s): State<AppState>, req: Request) -> Response {
+    let upload = match s.engine.import_upload() {
+        Ok(p) => p,
+        Err(e) => return internal(e),
+    };
+    if let Err(refused) = receive(req, &upload).await {
+        crate::import::discard(&upload);
+        return refused;
+    }
+    match s.engine.import_database(upload).await {
+        Ok(report) => Json(report).into_response(),
+        Err(e) => ring_op_error(e),
+    }
+}
+
+/// Write a request's body to `path` (owner-only), up to `import::MAX_BYTES`.
+async fn receive(req: Request, path: &std::path::Path) -> Result<(), Response> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path).await.map_err(internal)?;
+    let mut body = req.into_body().into_data_stream();
+    let mut bytes = 0u64;
+    while let Some(chunk) = body.next().await {
+        let chunk =
+            chunk.map_err(|_| error(StatusCode::BAD_REQUEST, "the upload was cut short"))?;
+        bytes += chunk.len() as u64;
+        if bytes > crate::import::MAX_BYTES {
+            return Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "that file is too large to be an export",
+            ));
+        }
+        file.write_all(&chunk).await.map_err(internal)?;
+    }
+    file.flush().await.map_err(internal)?;
+    Ok(())
 }
 
 async fn night(State(s): State<AppState>, Path(id): Path<String>) -> Response {

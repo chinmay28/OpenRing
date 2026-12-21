@@ -506,6 +506,54 @@ describe('Your data', () => {
     }
   });
 
+  it('saves to the phone where the app can, and still shares', async () => {
+    const calls: string[] = [];
+    (globalThis as Record<string, unknown>).OpenRingNative = {
+      openSetup() {}, flashBadge() {},
+      shareExport: (n: string) => calls.push(`share ${n}`),
+      saveExport: (n: string) => calls.push(`save ${n}`),
+    };
+    try {
+      show(new FakeApi(), '/settings');
+      await userEvent.click(await screen.findByRole('button', { name: 'Export the database' }));
+      expect(await screen.findByText('openring-2026-12-18.sqlite (73.7 kB) is ready: choose where to save it.')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Share a copy' }));
+      expect(await screen.findByText('openring-2026-12-18.sqlite (73.7 kB) shared.')).toBeInTheDocument();
+      expect(calls).toEqual(['save openring-2026-12-18.sqlite', 'share openring-2026-12-18.sqlite']);
+    } finally {
+      delete (globalThis as Record<string, unknown>).OpenRingNative;
+    }
+  });
+
+  it('has no second button where there is one way out', async () => {
+    show(new FakeApi(), '/settings');
+    await screen.findByRole('button', { name: 'Export the database' });
+    expect(screen.queryByRole('button', { name: 'Share a copy' })).toBeNull();
+  });
+
+  it('restores from an export', async () => {
+    const api = new FakeApi();
+    show(api, '/settings');
+    const file = new File(['SQLite format 3'], 'openring-2026-12-18.sqlite');
+    await userEvent.upload(await screen.findByLabelText('An exported database'), file);
+    expect(await screen.findByText('Restored: 1,200 records added, 4,800 in all. Its nights appear as they are worked out.')).toBeInTheDocument();
+    expect(api.imported).toEqual([file]);
+
+    api.importReport = { added: 0, events: 4800 };
+    await userEvent.upload(screen.getByLabelText('An exported database'), file);
+    expect(await screen.findByText('Nothing new in that file: all of it is already here (4,800 records).')).toBeInTheDocument();
+    expect(api.imported).toHaveLength(2);
+  });
+
+  it('says why a file was not restored', async () => {
+    const api = new FakeApi();
+    api.importRefuse = "that file isn't an Open Ring database export (not a SQLite database)";
+    show(api, '/settings');
+    await userEvent.upload(await screen.findByLabelText('An exported database'), new File(['words'], 'notes.txt'));
+    expect(await screen.findByRole('alert')).toHaveTextContent("isn't an Open Ring database export");
+    expect(screen.getByRole('button', { name: 'Restore from an export' })).toBeEnabled();
+  });
+
   it('says when there is nothing to export', async () => {
     const api = new FakeApi();
     api.exported = null;

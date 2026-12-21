@@ -2,7 +2,9 @@ package io.github.chinmay28.openring
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.webkit.URLUtil
@@ -12,6 +14,8 @@ import android.os.Bundle
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -22,6 +26,7 @@ import android.widget.TextView
 import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.health.connect.client.PermissionController
 import io.github.chinmay28.openring.core.AppMode
@@ -63,9 +68,41 @@ class MainActivity : ComponentActivity() {
         nativeChanged()
     }
 
+    /** The export Android's "save to" screen is open for. */
+    private var saving: String? = null
+
+    /** Where on the phone an export goes: the owner picks, the shell copies it there. */
+    private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument(Exports.SAVE_MIME)) { to ->
+        val file = saving?.let(::exportFile)
+        saving = null
+        if (to == null || file == null) return@registerForActivityResult
+        background(io, {
+            // "wt": a file picked to be replaced is cut to the new one's length.
+            (contentResolver.openOutputStream(to, "wt") ?: error("nothing to write to")).use { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+        }) { r ->
+            val said = r.fold(
+                { getString(R.string.export_saved, file.name) },
+                { getString(R.string.export_save_failed, it.message ?: it.javaClass.simpleName) },
+            )
+            Toast.makeText(this, said, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** The page's file field, waiting for the owner to pick a file. */
+    private var picking: ValueCallback<Array<Uri>>? = null
+
+    /** Android's file picker, for a page's file field (restoring from an export). */
+    private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        picking?.onReceiveValue(picked?.let { arrayOf(it) })
+        picking = null
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        saving = savedInstanceState?.getString(SAVING)
         setContentView(R.layout.activity_main)
         web = findViewById(R.id.web)
         panel = findViewById(R.id.panel)
@@ -82,9 +119,10 @@ class MainActivity : ComponentActivity() {
             allowContentAccess = false
         }
         web.webViewClient = Client()
+        web.webChromeClient = Chrome()
         web.addJavascriptInterface(Bridge(), BRIDGE)
-        // The engine's exports go through the share sheet; a server's are
-        // downloads, carrying the page's cookie.
+        // The engine's exports are saved or shared by the bridge; a server's
+        // are downloads, carrying the page's cookie.
         web.setDownloadListener { url, _, disposition, mime, _ -> download(url, disposition, mime) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -102,6 +140,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         start()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SAVING, saving)
+    }
+
+    /** The engine's export called [name], if it is one and there. Nothing else leaves. */
+    private fun exportFile(name: String): File? {
+        if (!Exports.isName(name)) return null
+        return File(File(File(filesDir, EngineHost.ENGINE_DIR), Exports.DIR), name).takeIf { it.isFile }
     }
 
     override fun onDestroy() {
@@ -261,6 +310,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A file field in one of our pages opens Android's file picker; nothing else gets one. */
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            if (!isOurs(view.url)) return false
+            picking?.onReceiveValue(null)
+            picking = callback
+            return try {
+                // Any type: phones disagree on what a `.sqlite` file is.
+                pick.launch(arrayOf("*/*"))
+                true
+            } catch (_: ActivityNotFoundException) {
+                picking = null
+                false
+            }
+        }
+    }
+
     /**
      * `window.OpenRingNative` in the page. Calls arrive on a WebView thread;
      * each is moved to the main thread and answered only while the WebView
@@ -330,9 +396,7 @@ class MainActivity : ComponentActivity() {
         /** Hand an export of the database to the share sheet. Only an export. */
         @JavascriptInterface
         fun shareExport(name: String) = onPage {
-            if (!Exports.isName(name)) return@onPage
-            val file = File(File(File(filesDir, EngineHost.ENGINE_DIR), Exports.DIR), name)
-            if (!file.isFile) return@onPage
+            val file = exportFile(name) ?: return@onPage
             val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.exports", file)
             val send = Intent(Intent.ACTION_SEND)
                 .setType(Exports.MIME)
@@ -341,10 +405,26 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(send, getString(R.string.share_export)))
         }
 
+        /** Save an export of the database where the owner picks, on the phone. Only an export. */
+        @JavascriptInterface
+        fun saveExport(name: String) = onPage {
+            if (server != null || exportFile(name) == null) return@onPage
+            saving = name
+            try {
+                saveAs.launch(name)
+            } catch (_: ActivityNotFoundException) {
+                saving = null
+                Toast.makeText(this@MainActivity, R.string.export_no_file_app, Toast.LENGTH_LONG).show()
+            }
+        }
+
     }
 
     private companion object {
         /** The bridge's name in the page; `web/src/native.ts` is its other half. */
         const val BRIDGE = "OpenRingNative"
+
+        /** The export being saved, kept across a recreated activity. */
+        const val SAVING = "saving"
     }
 }

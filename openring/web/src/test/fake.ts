@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Activity, Api, SleepDay, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, SleepDay, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, ImportReport, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -158,7 +158,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 12;
+  apiLevel = 13;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -183,6 +183,15 @@ export class FakeApi implements Api {
     this.calls.push('exportData');
     if (!this.exported) throw new ApiError(404, 'nothing to export yet: sync the ring first');
     return this.exported;
+  }
+  imported: Blob[] = [];
+  importRefuse: string | null = null;
+  importReport: ImportReport = { added: 1200, events: 4800 };
+  async importData(file: Blob) {
+    this.calls.push('importData');
+    this.imported.push(file);
+    if (this.importRefuse) throw new ApiError(400, this.importRefuse);
+    return this.importReport;
   }
   act: Activity = activity();
   async activity() { this.calls.push('activity'); return this.act; }

@@ -14,6 +14,11 @@ export interface Native {
    * always optional, so a page never breaks on an older shell.
    */
   shareExport?(name: string): void;
+  /**
+   * Save an export to a place the owner picks on the phone (Android's own
+   * "save to" screen); the shell says when it is saved.
+   */
+  saveExport?(name: string): void;
   /** Where the app runs: its own engine (`phone`) or a server's pages (`server`). */
   appMode?(): string;
   /** Switch between the phone and the server (asks for a server if none is saved). */

@@ -442,6 +442,37 @@ impl Engine {
         .await
     }
 
+    /// A place for an upload to wait for [`Engine::import_database`].
+    pub fn import_upload(&self) -> std::io::Result<std::path::PathBuf> {
+        crate::import::upload_path(&self.inner.data.root().join(crate::import::DIR))
+    }
+
+    /// Add the records of the export at `upload` to the database (see
+    /// [`crate::import`]). Holds the ring meanwhile, so no sync writes
+    /// alongside. The upload is removed either way.
+    pub async fn import_database(
+        &self,
+        upload: std::path::PathBuf,
+    ) -> Result<crate::import::Report, RingOpError> {
+        use crate::import::{self, ImportError};
+        let Ok(_busy) = self.inner.ring_busy.try_lock() else {
+            import::discard(&upload);
+            return Err(RingOpError::Busy);
+        };
+        let db = self.inner.data.db_path();
+        tokio::task::spawn_blocking(move || {
+            let result = import::merge(&upload, &db);
+            import::discard(&upload);
+            result
+        })
+        .await
+        .map_err(|e| RingOpError::Engine(format!("engine thread: {e}")))?
+        .map_err(|e| match e {
+            ImportError::NotAnExport(_) => RingOpError::Invalid(e.to_string()),
+            ImportError::Failed(e) => RingOpError::Engine(e),
+        })
+    }
+
     /// The export called `name`, if it is one and still there.
     pub fn export_file(&self, name: &str) -> Option<std::path::PathBuf> {
         crate::export::find(&self.inner.data.root().join(crate::export::DIR), name)
@@ -450,6 +481,8 @@ impl Engine {
     /// What runs beside the API for the engine's life: the decoder upgrade,
     /// once, then the HomeAPI schedule. Both binaries call this.
     pub fn spawn_background(&self) {
+        // An upload a stopped engine left behind is of no use to this one.
+        crate::import::sweep(&self.inner.data.root().join(crate::import::DIR));
         let engine = self.clone();
         tokio::spawn(async move {
             match engine.upgrade_decodes().await {
@@ -639,7 +672,8 @@ impl Engine {
 
 /// The newest battery reading. oura-store writes these (`insert_battery`) but
 /// has no reader for them, so this reads its `readings` table directly; the
-/// engine test pins it against a real sync.
+/// engine test pins it against a real sync. Newest by when it was taken: an
+/// import ([`crate::import`]) adds older readings under newer ids.
 fn latest_battery(data: &DataDir, serial: &str) -> rusqlite::Result<Option<BatteryReading>> {
     let conn = rusqlite::Connection::open_with_flags(
         data.db_path(),
@@ -647,7 +681,8 @@ fn latest_battery(data: &DataDir, serial: &str) -> rusqlite::Result<Option<Batte
     )?;
     conn.query_row(
         "SELECT value, captured_unix FROM readings
-         WHERE serial = ?1 AND kind = 'battery_percent' ORDER BY id DESC LIMIT 1",
+         WHERE serial = ?1 AND kind = 'battery_percent'
+         ORDER BY captured_unix DESC, id DESC LIMIT 1",
         [serial],
         |r| {
             Ok(BatteryReading {
@@ -1004,6 +1039,40 @@ mod tests {
             .unwrap();
         assert_eq!(e.upgrade_decodes().await, Ok(true));
         assert_eq!(e.upgrade_decodes().await, Ok(false));
+    }
+
+    /// A restore adds an export's older readings under newer ids: the
+    /// battery shown is still the one taken last.
+    #[tokio::test]
+    async fn the_battery_is_the_newest_reading_after_a_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _relay) = engine(dir.path());
+        let old = dir.path().join("old.sqlite");
+        let export = Store::open(&old).unwrap();
+        export.upsert_device("RING", None, None).unwrap();
+        export
+            .insert_reading("RING", "battery_percent", 31.0, "%")
+            .unwrap();
+        drop(export);
+        rusqlite::Connection::open(&old)
+            .unwrap()
+            .execute(
+                "UPDATE readings SET captured_unix = captured_unix - 86400",
+                [],
+            )
+            .unwrap();
+        let now = Store::open(e.data().db_path()).unwrap();
+        now.upsert_device("RING", None, None).unwrap();
+        now.insert_reading("RING", "battery_percent", 77.0, "%")
+            .unwrap();
+        drop(now);
+
+        let upload = e.import_upload().unwrap();
+        std::fs::copy(&old, &upload).unwrap();
+        e.import_database(upload.clone()).await.unwrap();
+        assert!(!upload.exists(), "the upload is gone");
+        let battery = latest_battery(e.data(), "RING").unwrap().unwrap();
+        assert_eq!(battery.percent, 77);
     }
 
     #[tokio::test]
