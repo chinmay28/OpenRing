@@ -290,6 +290,9 @@ export interface Features { read_unix: number | null; features: Feature[] }
 /** `POST /api/data/export`. */
 export interface Export { name: string; bytes: number }
 
+/** `POST /api/data/import`: the events the database gained, and how many it holds now. */
+export interface ImportReport { added: number; events: number }
+
 export interface Health { version: string; upstream_rev: string; api_level: number }
 
 export type JobState = 'idle' | 'running' | 'succeeded' | 'failed';
@@ -356,7 +359,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 12;
+export const API_LEVEL = 13;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -373,6 +376,8 @@ export interface Api {
   night(id: number): Promise<Night>;
   events(): Promise<EventLog>;
   exportData(): Promise<Export>;
+  /** Add an export's records to the database; the file is the request's body. */
+  importData(file: Blob): Promise<ImportReport>;
   activity(): Promise<Activity>;
   body(): Promise<Body>;
   vo2max(): Promise<Vo2Max>;
@@ -400,7 +405,11 @@ export function httpApi(
 ): Api {
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     const init: RequestInit = { method, credentials: 'same-origin' };
-    if (body !== undefined) {
+    if (body instanceof Blob) {
+      // A file goes as it is: the browser streams it, however large.
+      init.body = body;
+      init.headers = { 'Content-Type': 'application/octet-stream' };
+    } else if (body !== undefined) {
       init.body = JSON.stringify(body);
       init.headers = { 'Content-Type': 'application/json' };
     }
@@ -422,6 +431,7 @@ export function httpApi(
     night: (id) => call('GET', `/api/nights/${id}`),
     events: () => call('GET', '/api/events'),
     exportData: () => call('POST', '/api/data/export'),
+    importData: (file) => call('POST', '/api/data/import', file),
     activity: () => call('GET', '/api/activity'),
     body: () => call('GET', '/api/body'),
     vo2max: () => call('GET', '/api/vo2max'),

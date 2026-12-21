@@ -435,7 +435,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 12);
+    assert_eq!(body["api_level"], 13);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -1045,4 +1045,80 @@ async fn stored_events_decode_again_on_request() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["total"], 2);
     assert!(body["decoded"].is_u64());
+}
+
+/// An export, sent to another install: its records arrive, once.
+#[tokio::test]
+async fn an_export_restores_another_install() {
+    let old = app();
+    set_up_ring(&old).await;
+    let _shell = FakeShell::attach(&old.relay, gen3_ring());
+    sync_to_end(&old).await;
+    let (_, export) = call(&old, As::Page, Method::POST, "/api/data/export", None).await;
+    let file = old
+        ._dir
+        .path()
+        .join("exports")
+        .join(export["name"].as_str().unwrap());
+    let bytes = std::fs::read(file).unwrap();
+    let (_, was) = call(&old, As::Page, Method::GET, "/api/ring", None).await;
+
+    let new = app();
+    let import = |app: &App, body: Vec<u8>| {
+        let req = Request::post("/api/data/import")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+            .body(Body::from(body))
+            .unwrap();
+        let router = app.router.clone();
+        async move {
+            let res = router.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    let (status, body) = import(&new, b"not a database".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("that file isn't an Open Ring database export"),
+        "{body}"
+    );
+    let (_, ring) = call(&new, As::Page, Method::GET, "/api/ring", None).await;
+    assert_eq!(ring["events"]["total"], 0, "nothing came of it");
+
+    let (status, body) = import(&new, bytes.clone()).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "added": 2, "events": 2 }))
+    );
+    let (_, ring) = call(&new, As::Page, Method::GET, "/api/ring", None).await;
+    assert_eq!(ring["events"], was["events"]);
+    assert_eq!(ring["device"]["serial"], was["device"]["serial"]);
+    assert_eq!(ring["battery"], was["battery"]);
+    // The ring's setup and key are not the database's: still the shell's to give.
+    assert_eq!(ring["configured"], false);
+    assert_eq!(ring["has_key"], false);
+    // The next sync asks the ring for everything, not from the old cursor.
+    assert_eq!(ring["device"]["cursor"], 0);
+
+    let (status, body) = import(&new, bytes).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "added": 0, "events": 2 }))
+    );
+    // Nothing of an upload stays behind.
+    let left = std::fs::read_dir(new._dir.path().join("imports"))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(left, 0);
+
+    // A stranger's upload is never read.
+    let req = Request::post("/api/data/import")
+        .body(Body::from("x"))
+        .unwrap();
+    let (status, _, _) = raw(&new, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

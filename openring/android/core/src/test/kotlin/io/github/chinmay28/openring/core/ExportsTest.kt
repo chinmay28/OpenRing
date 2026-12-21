@@ -1,5 +1,6 @@
 package io.github.chinmay28.openring.core
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,5 +18,11 @@ class ExportsTest {
             "openring-2026-12-18.db",
             "",
         )) assertFalse(bad, Exports.isName(bad))
+    }
+
+    /** Android appends a type's own extension to a name that lacks it; this type has none. */
+    @Test
+    fun aSavedExportKeepsItsName() {
+        assertEquals("application/octet-stream", Exports.SAVE_MIME)
     }
 }

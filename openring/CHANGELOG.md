@@ -4,6 +4,27 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## v2026.12.248
+
+- Restore from an export. Settings → Your data → "Restore from an export"
+  takes a database you exported earlier (`openring-YYYY-MM-DD.sqlite`) and
+  adds its records to the app's: the nights, naps and everything else in it
+  come back, dated as they were. Nothing already there is removed, picking
+  the same file twice changes nothing, and what the app has synced since is
+  kept after it. The ring's setup and key are not in an export: set the ring
+  up first (or restore it from HomeAPI), then restore the data. For a phone
+  that was reset or replaced, or an app that had to be removed and installed
+  again. API level 13.
+
+- An export can be saved on the phone. "Export the database" now opens
+  Android's "save to" screen, to put the copy in Downloads, on a card or in a
+  cloud folder; "Share a copy" is the share sheet, as before. Until now the
+  share sheet was the only way out, and on a phone whose file app isn't in
+  it the copy could only be sent to someone.
+
+- The ring's battery is the newest reading by its time, not by the order it
+  was stored in (a restore adds older readings).
+
 ## v2026.12.247
 
 - Daytime naps are told apart from your nights. A nap is a sleep of under

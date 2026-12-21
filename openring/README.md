@@ -10,7 +10,8 @@ Design: [`DESIGN.md`](DESIGN.md). Notes for working here: [`CLAUDE.md`](CLAUDE.m
 **Status: phase 4.** The app finds the ring, pairs it or imports its key,
 syncs it in the foreground, every 3 hours in the background and hourly on
 the charger, and shows nights, trends, live heart rate, the ring and its
-event log in a web client embedded in the engine. It exports its database,
+event log in a web client embedded in the engine. It exports its database
+(saved on the phone or shared) and restores from an export,
 keeps the ring's key sealed with an Android Keystore key, copies its data to
 a HomeAPI server and restores the ring from it. Or the phone can be a thin
 client of `openring serve` on a computer that syncs the ring instead.
@@ -71,6 +72,7 @@ one tap. API:
 | `POST /api/ring/factory-reset` | wipe the ring (its serial typed back to confirm) |
 | `POST /api/data/redecode` | decode stored events again |
 | `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
+| `POST /api/data/import` | an export, as the request's body: its records added to the database |
 | `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
 | `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |
 | `GET /_engine/status` | health and the relay's state (shell only) |

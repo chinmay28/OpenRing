@@ -27,6 +27,16 @@ describe('httpApi', () => {
       ['/api/health', 'GET'],
     ]);
   });
+  it('sends an export back as the file itself', async () => {
+    const sent: [string, string | undefined, unknown, unknown][] = [];
+    const api = httpApi(async (url, init) => {
+      sent.push([url, init?.method, init?.body, (init?.headers as Record<string, string> | undefined)?.['Content-Type']]);
+      return new Response('{"added":3,"events":5}', { status: 200 });
+    });
+    const file = new Blob(['SQLite format 3']);
+    expect(await api.importData(file)).toEqual({ added: 3, events: 5 });
+    expect(sent).toEqual([['/api/data/import', 'POST', file, 'application/octet-stream']]);
+  });
   it('sends HomeAPI settings as JSON', async () => {
     const sent: [string, string | undefined, unknown, unknown][] = [];
     const api = httpApi(async (url, init) => {

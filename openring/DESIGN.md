@@ -84,7 +84,7 @@ shape, make testing harder (the relay can be faked with a plain socket in
 - `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` (§10)
 - `GET /api/ring`, `POST /api/ring/sync`, `PATCH /api/ring/features`
 - `GET /api/live/hr` (server-sent events; closing the stream sends the ring OFF)
-- `POST /api/data/export`, `POST /api/data/redecode`
+- `POST /api/data/export`, `POST /api/data/import`, `POST /api/data/redecode`
 - `/_engine/link`, `/_engine/pair`, `/_engine/key` (import/export; never
   through `/api`)
 
@@ -192,9 +192,19 @@ plus `openring-linux-arm64`.
   the first screen asks for it again. Without a usable Keystore the key stays
   a private file, as before.
 - **Export.** `POST /api/data/export` writes a consistent copy of the
-  database (`openring-YYYY-MM-DD.sqlite`, one kept) and the shell hands it to
-  the share sheet through a FileProvider limited to that folder; a browser
-  downloads it.
+  database (`openring-YYYY-MM-DD.sqlite`, one kept). In the app it is saved
+  where the owner picks (Android's "save to" screen: the phone, a card, a
+  cloud folder) or handed to the share sheet through a FileProvider limited
+  to that folder; a browser downloads it.
+- **Restore from an export.** Android keeps an app's data only as long as
+  the app: removing it, or installing a build signed with another key,
+  starts from nothing. `POST /api/data/import` takes an export as the
+  request's body and adds its records to the database (`import`): nothing
+  is removed, a second run changes nothing, and the ring's setup and key
+  are not part of it (HomeAPI's restore, or the first screen, brings those).
+  The export's events keep their capture times, so the ring's clock dates
+  them as before; this install's own sync cursor is kept, and a ring it has
+  never synced starts from the beginning on its next sync.
 - **Background sync.** A `SyncWorker` runs every 3 hours while the battery
   isn't low, and hourly while charging (`SyncSchedule`). It starts a short foreground
   service (type `connectedDevice`) while draining. The drain resumes at the store cursor, so a sync that gets killed

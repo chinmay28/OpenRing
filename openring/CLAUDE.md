@@ -100,6 +100,7 @@ place they are composed (both binaries build exactly that).
 | `data` | the data dir: `openring.sqlite`, `ring.json`, the ring's key (`ring.key.sealed` with a seal, else `ring.key`; 0600). A plain key from an earlier version is sealed in place |
 | `seal` | AES-256-GCM with the shell's seal (`OPENRING_ENGINE_SEAL`), the file's name as AAD |
 | `export` | `openring-YYYY-MM-DD.sqlite`: a consistent copy of the database, one kept, 0600 |
+| `import` | an export brought back: `merge(upload, db)` adds its records and removes nothing (events, the phone's clock anchors, readings; a ring this install never synced gets its `device` row and no cursor, so its next sync asks for everything). An event both hold takes the export's capture time, so capture order is the one an install never reset would have. All or nothing, in batches (`temp_store = MEMORY`: no temp directory on Android); the same file twice changes nothing. Our SQL against oura-store's schema, pinned by its tests, an older schema included. Uploads wait in `imports/`, swept at start |
 | `token` | `openring serve`'s token, kept in `server.token` (0600); `openring token` prints it |
 | `gate` | the per-launch secret: cookie (the page, `/api`) or bearer (the shell, everything) |
 | `api` | handlers only, no decisions |
@@ -188,11 +189,15 @@ cd web && npm ci && npx tsc --noEmit && npm test && npm run build
 | `SyncSchedule` | the background plans: every 3 h, hourly on the charger (unique names, `KEEP`) |
 | `BatteryAlerts`, `BatteryNotifier` (`:app`) | low-battery notices: once each at 20, 10 and 5 % as the ring's battery falls (a jump alerts once, for the lowest), re-armed by charging; fed after every sync |
 | `PhoneSteps`, `HealthBody`, `HealthSteps` (`:app`) | Health Connect, when the owner turns it on in Settings (off by default): steps, workouts, weight, distance, active calories, VO2 max, each read only if allowed, from where its own last read ended (records go back a week again: watches sync late), to `/_engine/phone-steps` and `/_engine/health`. Exercise types map to the engine's slugs (`HealthBody.EXERCISE_TYPES`, Health Connect's constants). Read when the app opens and after a background sync; off forgets it all. An install that shared only steps keeps doing so: the rest is offered in Settings, never asked on update |
-| `Exports` | which files the share sheet may have (`engine/exports/`, the export's name only) |
+| `Exports` | which files may leave, by the share sheet or saved where the owner picks (`engine/exports/`, the export's name only), and the type the "save to" screen is told so the name stays `….sqlite` |
 
 Things to preserve:
 
 - **No domain logic in Kotlin.** Protocol, sync and storage are the engine's.
+  Restoring from an export is the page's upload (`POST /api/data/import`);
+  the shell only opens Android's file picker for the page's file field
+  (`MainActivity.Chrome`), and its "save to" screen for an export
+  (`saveExport`).
 - **Server mode moves no data.** Switching flips `ModeStore` and nothing
   else; the phone's engine data stays in `files/engine`. On a server the
   WebView is locked to the server's origin, the bridge answers only its

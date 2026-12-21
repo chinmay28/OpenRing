@@ -27,6 +27,7 @@ pub mod fake;
 pub mod gate;
 pub mod health;
 pub mod homeapi;
+pub mod import;
 pub mod jobs;
 pub mod launcher;
 pub mod link;

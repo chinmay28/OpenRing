@@ -60,4 +60,7 @@
     <string name="dev_badge_full">Built by CM Hegday — 0x434d</string>
     <string name="dev_handle">github.com/chinmay28</string>
     <string name="share_export">Share the database</string>
+    <string name="export_saved">Saved %1$s</string>
+    <string name="export_no_file_app">This phone has no app to pick a place with. Share the copy instead.</string>
+    <string name="export_save_failed">Couldn\'t save it there: %1$s</string>
 </resources>

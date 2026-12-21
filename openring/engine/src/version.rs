@@ -37,4 +37,5 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 11: daytime stress and recovery, resilience (`/api/stress`).
 /// 12: daytime naps apart from the nights (`naps` and `days` in `/api/nights`,
 ///    `kind` in summaries; `/api/nights/{id}` serves a nap too).
-pub const API_LEVEL: u32 = 12;
+/// 13: an export brought back (`POST /api/data/import`).
+pub const API_LEVEL: u32 = 13;
