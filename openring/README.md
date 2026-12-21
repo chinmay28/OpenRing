@@ -70,6 +70,7 @@ one tap. API:
 | `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (the shell, from Health Connect) |
 | `GET`/`PATCH /api/ring/features`, `POST /api/ring/features/read` | the ring's measurements: as last read, switched, read now |
 | `POST /api/ring/factory-reset` | wipe the ring (its serial typed back to confirm) |
+| `POST /_engine/factory-reset` | the first screen's reset of a ring that won't pair (shell only) |
 | `POST /api/data/redecode` | decode stored events again |
 | `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
 | `POST /api/data/import` | an export, as the request's body: its records added to the database |
@@ -99,10 +100,12 @@ OPENRING_ENGINE=http://127.0.0.1:8788 npm run dev   # proxies /api to a running 
 - `:core` (plain Kotlin, JVM-tested): the relay's wire format and state
   machine (`RelayWire`, `RelayClient`, `RelayLink`), the launcher contract
   (`EngineCommand`, `Ready`, `EngineProcess`), the engine's HTTP client and
-  `SyncRunner`. `RealEngineTest` runs the real engine through all of it, with
-  a fake GATT playing a scripted ring.
-- `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (companion
-  device pairing, pair a reset ring, import a key or restore from HomeAPI),
+  `SyncRunner`, and the first screen's pages (`SetupFlow`). `RealEngineTest`
+  runs the real engine through all of it, with a fake GATT playing a
+  scripted ring.
+- `:app`: `RingGatt` (Android's `BluetoothGatt`), the first screen (a welcome page, then a
+  page a task: companion device pairing, pair a ring or import its key,
+  reset it, restore from an export or HomeAPI, use a server),
   `MainActivity` (a WebView locked to the engine's origin, or to a server's
   in server mode), `SyncWorker` (every 3 hours, hourly on the charger) and
   `KeystoreSeal` (the ring's key, sealed with a Keystore key).

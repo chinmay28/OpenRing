@@ -359,7 +359,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 13;
+export const API_LEVEL = 14;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {

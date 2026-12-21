@@ -4,6 +4,32 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## v2026.12.251
+
+- A simpler first screen. It was one long page of six cards; now it opens
+  on a welcome page with three ways in ("Set up my ring", "Restore from a
+  backup", "Use a server instead") and each leads to pages with one thing
+  to do and a way back. Setting a ring up is two steps, find it and pair
+  it, and a ring found before goes straight to the second. Restoring (your
+  data from an export, the ring from HomeAPI) and the server each have a
+  page of their own. Once the ring has its key the welcome page says so
+  and opens the app. Nothing it could do before is gone.
+
+- Reset the ring from the first screen. A ring that was set up before keeps
+  its key until it is reset to factory settings, and pairing had no way to
+  get it there: the reset was under Ring → Advanced, inside the app. "It
+  won't pair", under the pairing step, opens a page that tells the ring to
+  reset over Bluetooth (it asks first). With the ring's key on the phone
+  that is certain. Without it (the app was removed and the key wasn't
+  copied to HomeAPI) the command is still sent, but a ring usually listens
+  only to a device that knows its key, so the page also gives the steps to
+  reset it on its charger, which needs no key and no phone. API level 14.
+
+- Pairing a reset ring starts its next sync from the beginning. A reset on
+  the charger restarts the ring's clock, and the place the last sync
+  reached would have been ahead of everything the ring reports from then
+  on: no sync would have brought anything.
+
 ## v2026.12.250
 
 - The same app as v2026.12.249, whose release was published without its

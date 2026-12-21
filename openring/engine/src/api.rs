@@ -31,6 +31,7 @@
 //! | `GET /_login?token=` | a desktop browser's way in: sets the page's cookie, 303 to `/`; the only path open without the secret |
 //! | `GET` anything else | the web client ([`crate::web`]) |
 //! | `GET /_engine/status` | health plus the relay's state |
+//! | `POST /_engine/factory-reset` | tell the configured ring to reset to factory settings (the first screen; the shell confirms): 200 `{"authenticated"}`, 400 without a ring, 409 while busy, 502 if it can't be reached |
 //! | `GET`/`PUT /_engine/ring` | which ring to connect to |
 //! | `PUT`/`DELETE /_engine/key` | the ring's auth key; never read back |
 //! | `POST /_engine/pair` | install a key on a factory-reset ring: 200, 400 without a ring, 409 while busy, 502 if the ring refuses |
@@ -105,6 +106,7 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/_engine/ring", get(get_ring).put(put_ring))
         .route("/_engine/key", put(put_key).delete(delete_key))
         .route("/_engine/pair", post(pair))
+        .route("/_engine/factory-reset", post(reset_ring))
         .route("/_engine/health", put(put_health).delete(delete_health))
         .route(
             "/_engine/phone-steps",
@@ -583,6 +585,14 @@ async fn pair(State(s): State<AppState>) -> Response {
         Err(e @ PairError::Busy) => error(StatusCode::CONFLICT, e.to_string()),
         Err(e @ PairError::Link(_)) => error(StatusCode::BAD_GATEWAY, e.to_string()),
         Err(e @ PairError::Save(_)) => internal(e),
+    }
+}
+
+/// Bearer only: the first screen's reset of a ring that won't pair.
+async fn reset_ring(State(s): State<AppState>) -> Response {
+    match s.engine.reset_ring().await {
+        Ok(report) => Json(report).into_response(),
+        Err(e) => ring_op_error(e),
     }
 }
 

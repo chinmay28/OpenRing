@@ -435,7 +435,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 13);
+    assert_eq!(body["api_level"], 14);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -719,6 +719,44 @@ async fn the_shell_pairs_a_reset_ring() {
         call(&app, As::Page, Method::GET, "/api/ring", None).await.1["has_key"],
         json!(true)
     );
+}
+
+/// The first screen's reset: the shell's alone, and it needs a ring to tell.
+#[tokio::test]
+async fn the_shell_resets_a_ring_that_will_not_pair() {
+    let app = app();
+    let reset = |who| call(&app, who, Method::POST, "/_engine/factory-reset", None);
+    assert_eq!(reset(As::Page).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        reset(As::Shell).await,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "no ring set up yet" })
+        )
+    );
+    call(
+        &app,
+        As::Shell,
+        Method::PUT,
+        "/_engine/ring",
+        Some(json!({ "address": "AA" })),
+    )
+    .await;
+    let (status, body) = reset(As::Shell).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_GATEWAY,
+        "no shell to reach the ring: {body}"
+    );
+
+    let ring = gen3_ring();
+    let _shell = FakeShell::attach(&app.relay, ring.clone());
+    assert_eq!(
+        reset(As::Shell).await,
+        (StatusCode::OK, json!({ "authenticated": false })),
+        "the key was lost: sent without it"
+    );
+    assert!(ring.writes().contains(&"1a00".to_string()));
 }
 
 async fn set_up_ring(app: &App) {

@@ -6,37 +6,67 @@
     <string name="engine_failed">Open Ring couldn’t start its engine: %1$s</string>
     <string name="retry">Try again</string>
 
-    <!-- The first screen -->
-    <string name="setup_find_title">1 · Find your ring</string>
+    <!-- The first screen: a welcome page, then one thing to do on a page -->
+    <string name="setup_start">Set up my ring</string>
+    <string name="setup_start_again">Set the ring up again</string>
+    <string name="setup_coming_back">Restore from a backup</string>
+    <string name="setup_use_server">Use a server instead</string>
+    <string name="setup_done">Open the app</string>
+    <string name="setup_ready_title">Your ring is ready</string>
+    <string name="setup_ready_body">Ring %1$s is set up. Open Ring syncs it in the background.</string>
+    <string name="setup_back">Back</string>
+    <string name="setup_step">Step %1$d of %2$d</string>
+
+    <string name="setup_find_title">Find your ring</string>
     <string name="setup_find_body">Put the ring on its charger, close to the phone. Android shows the rings it can see; pick yours.</string>
     <string name="setup_find">Find my ring</string>
     <string name="setup_found">Ring %1$s</string>
-    <string name="setup_key_title">2 · Give it a key</string>
-    <string name="setup_key_body">The ring only talks to an app that knows its key. A ring reset to factory settings takes a new one from Open Ring; if you already have its key (from the oura tool), import the file instead.</string>
-    <string name="setup_pair">Pair a reset ring</string>
+    <string name="setup_find_another">Change</string>
+    <string name="setup_need_bluetooth">Open Ring needs the Nearby devices permission to talk to the ring.</string>
+    <string name="setup_no_chooser">This phone has no companion-device chooser.</string>
+
+    <string name="setup_key_title">Pair your ring</string>
+    <string name="setup_key_body">A ring only talks to an app that knows its key. A new ring, or one reset to factory settings, takes its key from Open Ring. If you have its key file from the oura tool, import that instead.</string>
+    <string name="setup_pair">Pair my ring</string>
     <string name="setup_import">Import a key file</string>
+    <string name="setup_wont_pair">It won\'t pair</string>
     <string name="setup_working">Talking to the ring…</string>
     <string name="setup_paired">Paired with %1$s.</string>
     <string name="setup_imported">Key saved.</string>
     <string name="setup_bad_key">That file isn’t a ring key: it should hold 32 hex digits.</string>
-    <string name="setup_need_bluetooth">Open Ring needs the Nearby devices permission to talk to the ring.</string>
-    <string name="setup_no_chooser">This phone has no companion-device chooser.</string>
-    <string name="setup_done">Done</string>
-    <string name="setup_restore_title">Or · Restore from HomeAPI</string>
-    <string name="setup_restore_body">If Open Ring copied this ring to your HomeAPI server before, set it up from there: its address, and its key if you chose to copy it.</string>
-    <string name="setup_restore_hint">http://nas.local:9999</string>
-    <string name="setup_restore">Restore</string>
-    <string name="setup_restored">Restored the ring and its key.</string>
-    <string name="setup_restored_no_key">Restored the ring. Its key wasn’t copied: pair it or import its key.</string>
-    <string name="setup_data_title">Coming back · Restore your data</string>
-    <string name="setup_data_body">If you exported the database before (openring-….sqlite), pick the file: its nights and everything else in it come back. The ring\'s key isn\'t in an export, so set the ring up as well, above or from HomeAPI.</string>
-    <string name="setup_data">Restore from an export</string>
+
+    <string name="setup_reset_title">Reset the ring</string>
+    <string name="setup_reset_body">A ring that was set up before, in the Oura app or on another phone, keeps its key until it is reset to factory settings. Only then does it pair. A reset erases the ring\'s key and whatever it hasn\'t synced yet; what is already in the app stays.</string>
+    <string name="setup_reset">Reset over Bluetooth</string>
+    <string name="setup_reset_confirm_title">Reset the ring?</string>
+    <string name="setup_reset_confirm">This erases the ring\'s key and everything it hasn\'t synced yet. It can\'t be undone.</string>
+    <string name="setup_reset_confirm_yes">Reset</string>
+    <string name="setup_reset_confirm_no">Cancel</string>
+    <string name="setup_reset_working">Telling the ring to reset…</string>
+    <string name="setup_reset_sent">The ring was told to reset. Give it a minute, then go back and pair it. If pairing fails, forget the ring in Android\'s Bluetooth settings and find it again.</string>
+    <string name="setup_reset_sent_no_key">Sent, but without the ring\'s key, which this phone no longer has: the ring may not have listened. Go back and try pairing it in a minute; if that fails, reset it on its charger as below.</string>
+    <string name="setup_reset_dock_title">Or on its charger</string>
+    <string name="setup_reset_dock">Without its key a ring usually won\'t listen over Bluetooth. It can still be reset on its charger, the kind without a button (Gen 3 and Ring 4).\n\n1. Take the ring off the charger.\n2. Put it back on and wait about 2 seconds, no longer.\n3. Turn the charger upside down, ring on it, until the light is blue.\n4. Turn it back up until the light is red.\n5. Upside down again until it is purple.\n6. Back up until it is yellow: the reset has started.\n\nAfter a few minutes the light blinks blue: done. Then go back and pair it. Don\'t set it up in the Oura app, which would give it Oura\'s key.</string>
+
+    <string name="setup_restore_title">Welcome back</string>
+    <string name="setup_restore_body">Bring back what an earlier install of Open Ring had.</string>
+    <string name="setup_data_title">Your data</string>
+    <string name="setup_data_body">From a database you exported before (openring-….sqlite): its nights and everything else in it. The ring\'s key isn\'t in an export, so the ring is set up separately.</string>
+    <string name="setup_data">Choose the export file</string>
     <string name="setup_data_working">Restoring your data…</string>
-    <string name="setup_data_restored">Restored %1$s records. Set the ring up to open the app.</string>
+    <string name="setup_data_restored">Restored %1$s records. Go back and set the ring up to open the app.</string>
     <string name="setup_data_restored_ready">Restored %1$s records.</string>
     <string name="setup_data_nothing_new">Everything in that file is already here.</string>
     <string name="setup_data_unreadable">That file can\'t be read.</string>
-    <string name="setup_server_title">Or · Use a server</string>
+    <string name="setup_homeapi_title">Your ring, from HomeAPI</string>
+    <string name="setup_homeapi_body">If Open Ring copied this ring to your HomeAPI server, set it up from there: its address, and its key if you chose to copy it.</string>
+    <string name="setup_homeapi_hint">http://nas.local:9999</string>
+    <string name="setup_homeapi">Restore the ring</string>
+    <string name="setup_homeapi_working">Asking HomeAPI…</string>
+    <string name="setup_restored">Restored the ring and its key.</string>
+    <string name="setup_restored_no_key">Restored the ring. Its key wasn’t copied: go back, and pair it or import its key.</string>
+
+    <string name="setup_server_title">Use a server</string>
     <string name="setup_server_body">If the ring syncs to a computer running `openring serve`, show its pages here instead: nothing runs on this phone. The token is what `openring token` prints on that computer.</string>
     <string name="setup_server_hint">192.168.1.20 or http://pi.local:8788</string>
     <string name="setup_server_token_hint">Token</string>

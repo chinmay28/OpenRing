@@ -38,4 +38,5 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 /// 12: daytime naps apart from the nights (`naps` and `days` in `/api/nights`,
 ///    `kind` in summaries; `/api/nights/{id}` serves a nap too).
 /// 13: an export brought back (`POST /api/data/import`).
-pub const API_LEVEL: u32 = 13;
+/// 14: the first screen's factory reset (`POST /_engine/factory-reset`).
+pub const API_LEVEL: u32 = 14;
