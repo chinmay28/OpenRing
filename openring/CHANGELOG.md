@@ -4,7 +4,7 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
-## Unreleased
+## v2026.12.247
 
 - Daytime naps are told apart from your nights. A nap is a sleep of under
   three hours in the daytime (its midpoint between 09:00 and 21:00); a long
