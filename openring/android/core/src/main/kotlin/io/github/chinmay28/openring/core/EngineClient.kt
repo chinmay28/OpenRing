@@ -43,6 +43,14 @@ class EngineClient(private val endpoint: Endpoint) : SyncRunner.Engine {
     fun pair(): Reply = request("POST", "/_engine/pair", readTimeoutMillis = 120_000)
 
     /**
+     * Tell the configured ring to reset to factory settings, so that it can be
+     * paired: 200 `{"authenticated": …}` (false when the engine has no key for
+     * it, and a ring that still has one may not have listened), 400 no ring,
+     * 409 busy, 502 it couldn't be reached. Only after the owner confirmed.
+     */
+    fun factoryReset(): Reply = request("POST", "/_engine/factory-reset", readTimeoutMillis = 60_000)
+
+    /**
      * Set the ring up from what a HomeAPI holds (its address and name, its key
      * if one was copied), and keep copying there: 200 `{"key_restored": …}`,
      * 404 it holds no Open Ring setup, 502 it can't be reached.

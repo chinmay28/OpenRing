@@ -70,6 +70,7 @@ one tap. API:
 | `PUT`/`DELETE /_engine/phone-steps` | the phone's step count by the hour (the shell, from Health Connect) |
 | `GET`/`PATCH /api/ring/features`, `POST /api/ring/features/read` | the ring's measurements: as last read, switched, read now |
 | `POST /api/ring/factory-reset` | wipe the ring (its serial typed back to confirm) |
+| `POST /_engine/factory-reset` | the first screen's reset of a ring that won't pair (shell only) |
 | `POST /api/data/redecode` | decode stored events again |
 | `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
 | `POST /api/data/import` | an export, as the request's body: its records added to the database |

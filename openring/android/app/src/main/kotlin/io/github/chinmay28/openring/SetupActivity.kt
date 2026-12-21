@@ -2,6 +2,7 @@ package io.github.chinmay28.openring
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.le.ScanResult
 import android.companion.AssociationInfo
@@ -36,6 +37,9 @@ import java.util.regex.Pattern
  * background later), then give it a key — pair a factory-reset ring, or
  * import the key file `oura pair` wrote; or restore both from a HomeAPI
  * copy an earlier install made. Done once the engine has both.
+ * A ring that was set up before only pairs once it is reset to factory
+ * settings: the screen can tell it to over Bluetooth (asked twice), and
+ * says how to reset it on its charger when its key is lost.
  * Coming back after a reset or a reinstall, the data itself is restored
  * here too, from an exported database: the engine merges it, with or
  * without a ring set up yet.
@@ -51,6 +55,8 @@ class SetupActivity : ComponentActivity() {
     private lateinit var found: TextView
     private lateinit var status: TextView
     private lateinit var restoreData: Button
+    private lateinit var resetRing: Button
+    private lateinit var resetStatus: TextView
     private lateinit var dataStatus: TextView
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -89,6 +95,9 @@ class SetupActivity : ComponentActivity() {
         pair.setOnClickListener { pairRing() }
         importKey.setOnClickListener { keyFile.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.restore).setOnClickListener { restore() }
+        resetRing = findViewById(R.id.reset_ring)
+        resetStatus = findViewById(R.id.reset_status)
+        resetRing.setOnClickListener { confirmReset() }
         restoreData = findViewById(R.id.restore_data)
         dataStatus = findViewById(R.id.data_status)
         // Any type: phones disagree on what a `.sqlite` file is.
@@ -160,6 +169,32 @@ class SetupActivity : ComponentActivity() {
                 say(getString(R.string.setup_paired, serial))
                 done.isEnabled = true
             }.onFailure { say(it.message, error = true) }
+        }
+    }
+
+    /** A reset can't be undone: ask before telling the ring. */
+    private fun confirmReset() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.setup_reset_confirm_title)
+            .setMessage(R.string.setup_reset_confirm)
+            .setPositiveButton(R.string.setup_reset_confirm_yes) { _, _ -> resetRing() }
+            .setNegativeButton(R.string.setup_reset_confirm_no, null)
+            .show()
+    }
+
+    /** Tell the ring to reset, with its key if the engine has it, and say which it was. */
+    private fun resetRing() {
+        sayReset(getString(R.string.setup_reset_working))
+        setKeyButtons(enabled = false)
+        background(io, {
+            EngineHost.get(this).awaitRelay()
+            val reply = EngineClient(engine()).factoryReset().orThrow()
+            JSONObject(reply.body).optBoolean("authenticated")
+        }) { r ->
+            setKeyButtons(enabled = true)
+            r.onSuccess { authenticated ->
+                sayReset(getString(if (authenticated) R.string.setup_reset_sent else R.string.setup_reset_sent_no_key))
+            }.onFailure { sayReset(it.message, error = true) }
         }
     }
 
@@ -253,15 +288,24 @@ class SetupActivity : ComponentActivity() {
         found.visibility = View.VISIBLE
     }
 
+    /** What needs a ring to talk to: off until one is found, and while one of them runs. */
     private fun setKeyButtons(enabled: Boolean) {
         pair.isEnabled = enabled
         importKey.isEnabled = enabled
+        resetRing.isEnabled = enabled
     }
 
     private fun say(message: String?, error: Boolean = false) {
         status.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
         status.text = message
         status.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
+    }
+
+    /** What became of a reset, said in its own card. */
+    private fun sayReset(message: String?, error: Boolean = false) {
+        resetStatus.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE
+        resetStatus.text = message
+        resetStatus.setTextColor(getColor(if (error) R.color.openring_danger else R.color.openring_muted))
     }
 
     /** What became of a restore, said in its own card: the page's status is a screen away. */

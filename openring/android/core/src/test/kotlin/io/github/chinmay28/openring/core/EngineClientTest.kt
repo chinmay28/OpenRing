@@ -86,6 +86,15 @@ class EngineClientTest {
     }
 
     @Test
+    fun tellsTheRingToReset() {
+        server.enqueue(MockResponse().setBody("""{"authenticated":false}"""))
+        assertEquals("""{"authenticated":false}""", client.factoryReset().orThrow().body)
+        val req = server.takeRequest()
+        assertEquals("POST /_engine/factory-reset", "${req.method} ${req.path}")
+        assertEquals("Bearer the-secret", req.getHeader("Authorization"))
+    }
+
+    @Test
     fun stringsAreEscaped() {
         assertEquals("\"a\\\"b\\\\c\\u000a\"", EngineClient.json("a\"b\\c\n"))
     }

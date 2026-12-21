@@ -22,6 +22,17 @@
     <string name="setup_need_bluetooth">Open Ring needs the Nearby devices permission to talk to the ring.</string>
     <string name="setup_no_chooser">This phone has no companion-device chooser.</string>
     <string name="setup_done">Done</string>
+    <string name="setup_reset_title">If it won\'t pair · Reset the ring</string>
+    <string name="setup_reset_body">A ring that was set up before keeps its key until it is reset to factory settings, and only then takes a new one. A reset erases the ring\'s key and whatever it hasn\'t synced yet; what is already in the app stays.</string>
+    <string name="setup_reset">Reset the ring over Bluetooth</string>
+    <string name="setup_reset_confirm_title">Reset the ring?</string>
+    <string name="setup_reset_confirm">This erases the ring\'s key and everything it hasn\'t synced yet. It can\'t be undone.</string>
+    <string name="setup_reset_confirm_yes">Reset</string>
+    <string name="setup_reset_confirm_no">Cancel</string>
+    <string name="setup_reset_working">Telling the ring to reset…</string>
+    <string name="setup_reset_sent">The ring was told to reset. Give it a minute, then pair it above. If pairing fails, forget the ring in Android\'s Bluetooth settings and find it again.</string>
+    <string name="setup_reset_sent_no_key">Sent, but without the ring\'s key, which this phone no longer has: the ring may not have listened. Try pairing it above in a minute; if that fails, reset it on its charger as below.</string>
+    <string name="setup_reset_dock">Without its key a ring usually won\'t listen. It can still be reset on its charger, the kind without a button (Gen 3 and Ring 4). Find the ring above first: once reset it may not show up by name.\n\n1. Take the ring off the charger.\n2. Put it back on and wait about 2 seconds, no longer.\n3. Turn the charger upside down, ring on it, until the light is blue.\n4. Turn it back up until the light is red.\n5. Upside down again until it is purple.\n6. Back up until it is yellow: the reset has started.\n\nAfter a few minutes the light blinks blue: done. Then find the ring and pair it above. Don\'t set it up in the Oura app, which would give it Oura\'s key.</string>
     <string name="setup_restore_title">Or · Restore from HomeAPI</string>
     <string name="setup_restore_body">If Open Ring copied this ring to your HomeAPI server before, set it up from there: its address, and its key if you chose to copy it.</string>
     <string name="setup_restore_hint">http://nas.local:9999</string>

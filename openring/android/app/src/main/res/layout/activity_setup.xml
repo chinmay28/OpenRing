@@ -113,6 +113,50 @@
                     android:text="@string/setup_import" />
             </LinearLayout>
 
+            <!-- A ring that still has its old key: reset it, so it can be paired. -->
+            <LinearLayout
+                style="@style/OpenRing.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp">
+
+                <TextView
+                    style="@style/OpenRing.CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_reset_title" />
+
+                <TextView
+                    style="@style/OpenRing.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/setup_reset_body" />
+
+                <Button
+                    android:id="@+id/reset_ring"
+                    style="@style/OpenRing.Button.Secondary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/setup_reset" />
+
+                <TextView
+                    android:id="@+id/reset_status"
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:visibility="gone" />
+
+                <TextView
+                    style="@style/OpenRing.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/setup_reset_dock" />
+            </LinearLayout>
+
             <!-- Moving phones: the ring's setup back from a HomeAPI copy. -->
             <LinearLayout
                 style="@style/OpenRing.Card"

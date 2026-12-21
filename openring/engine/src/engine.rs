@@ -162,7 +162,44 @@ impl Engine {
         };
         let result = pair::run(&client, existing, |k| inner.data.save_key(k)).await;
         client.transport().close().await;
+        if let Ok(report) = &result {
+            // Only a factory-reset ring takes a key, and a reset can restart
+            // the ring's clock: a cursor from before would then sit past
+            // every time it can report, and no sync would bring anything.
+            let (db, serial) = (inner.data.db_path(), report.serial.clone());
+            let restarted = blocking_io(move || restart_cursor(&db, &serial)).await;
+            if let Err(e) = restarted {
+                tracing::warn!("restarting the sync cursor after pairing: {e}");
+            }
+        }
         result
+    }
+
+    /// Tell the configured ring to reset to factory settings, for the first
+    /// screen: a ring that was set up before only pairs once it is reset.
+    /// With the key on file it is authenticated first, as the ring expects;
+    /// without one (the key was lost with an earlier install) the command is
+    /// sent as it is, which a ring may ignore: `authenticated` says which.
+    /// The shell confirms with the owner; there may be no serial to type.
+    pub async fn reset_ring(&self) -> Result<ResetReport, RingOpError> {
+        let inner = &self.inner;
+        let ring = inner.data.ring()?.ok_or(RingOpError::NoRing)?;
+        let key = inner.data.key()?;
+        let _busy = inner.ring_busy.try_lock().map_err(|_| RingOpError::Busy)?;
+        let conn = inner.link.open(&ring).await?;
+        let client = match inner.quiet {
+            Some(q) => OuraClient::new(conn).with_quiet(q),
+            None => OuraClient::new(conn),
+        };
+        let authenticated = match key {
+            Some(k) => client.authenticate(&k).await.is_ok(),
+            None => false,
+        };
+        let result = ringops::factory_reset(&client).await;
+        client.transport().close().await;
+        inner.data.remove_json(FEATURES_FILE)?;
+        result?;
+        Ok(ResetReport { authenticated })
     }
 
     /// The measurements as last read from the ring (never touches it).
@@ -670,6 +707,32 @@ impl Engine {
     }
 }
 
+/// What [`Engine::reset_ring`] did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ResetReport {
+    /// The reset was sent after authenticating with the key on file. Without
+    /// that, a ring that still has a key may not have listened.
+    pub authenticated: bool,
+}
+
+/// Start `serial`'s next sync from the beginning (duplicates are ignored).
+/// oura-store has `set_cursor`, which also stamps a sync that didn't happen,
+/// so this writes its `sync_state` directly; the engine's tests pin it.
+fn restart_cursor(db: &std::path::Path, serial: &str) -> std::io::Result<()> {
+    if !db.exists() {
+        return Ok(());
+    }
+    let conn = rusqlite::Connection::open(db).map_err(std::io::Error::other)?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(std::io::Error::other)?;
+    conn.execute(
+        "UPDATE sync_state SET next_cursor = 0 WHERE serial = ?1",
+        [serial],
+    )
+    .map_err(std::io::Error::other)?;
+    Ok(())
+}
+
 /// The newest battery reading. oura-store writes these (`insert_battery`) but
 /// has no reader for them, so this reads its `readings` table directly; the
 /// engine test pins it against a real sync. Newest by when it was taken: an
@@ -1096,6 +1159,71 @@ mod tests {
         e.start_sync().unwrap().await.unwrap();
         let err = e.sync_status().error.unwrap();
         assert!(err.contains("no shell"), "{err}");
+    }
+
+    /// A ring reset on its charger starts its clock again: after pairing
+    /// it, the next sync asks from the beginning, not from the old cursor.
+    #[tokio::test]
+    async fn pairing_a_reset_ring_restarts_its_sync_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, relay) = engine(dir.path());
+        e.data()
+            .save_ring(&RingConfig {
+                address: Some("AA".into()),
+                name: None,
+            })
+            .unwrap();
+        e.data().save_key(&key()).unwrap();
+        let shell = FakeShell::attach(&relay, gen3_ring());
+        e.start_sync().unwrap().await.unwrap();
+        let before = e.ring_summary().unwrap().device.unwrap();
+        assert_eq!(before.cursor, 3);
+        shell.abort();
+        let _ = shell.await;
+
+        let _shell = FakeShell::attach(&relay, crate::fake::reset_ring());
+        let report = e.pair().await.unwrap();
+        assert_eq!(report.serial, "RNGTEST1");
+        let after = e.ring_summary().unwrap().device.unwrap();
+        assert_eq!(after.cursor, 0);
+        assert_eq!(
+            after.last_sync_unix, before.last_sync_unix,
+            "no sync happened"
+        );
+        assert_eq!(e.ring_summary().unwrap().events.total, 2, "nothing lost");
+    }
+
+    /// The first screen's reset: with the key the ring is authenticated
+    /// first; without one the command still goes, and the report says so.
+    #[tokio::test]
+    async fn the_ring_is_told_to_reset_with_or_without_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, relay) = engine(dir.path());
+        assert!(matches!(e.reset_ring().await, Err(RingOpError::NoRing)));
+        e.data()
+            .save_ring(&RingConfig {
+                address: Some("AA".into()),
+                name: None,
+            })
+            .unwrap();
+        let ring = gen3_ring();
+        let _shell = FakeShell::attach(&relay, ring.clone());
+
+        let report = e.reset_ring().await.unwrap();
+        assert!(!report.authenticated);
+        let writes = ring.writes();
+        assert!(writes.contains(&"1a00".to_string()), "{writes:?}");
+        assert!(
+            !writes.iter().any(|w| w.starts_with("2f")),
+            "no key, no authentication: {writes:?}"
+        );
+
+        e.data().save_key(&key()).unwrap();
+        let report = e.reset_ring().await.unwrap();
+        assert!(report.authenticated);
+        let writes = ring.writes();
+        assert!(writes.iter().any(|w| w.starts_with("2f")), "{writes:?}");
+        assert_eq!(writes.iter().filter(|w| *w == "1a00").count(), 2);
     }
 
     #[tokio::test]

@@ -4,6 +4,23 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## v2026.12.251
+
+- Reset the ring from the first screen. A ring that was set up before keeps
+  its key until it is reset to factory settings, and "Pair a reset ring"
+  had no way to get it there: the reset was under Ring → Advanced, inside
+  the app. A new card, "If it won't pair · Reset the ring", tells the ring
+  to reset over Bluetooth (it asks first). With the ring's key on the phone
+  that is certain. Without it (the app was removed and the key wasn't
+  copied to HomeAPI) the command is still sent, but a ring usually listens
+  only to a device that knows its key, so the card also gives the steps to
+  reset it on its charger, which needs no key and no phone. API level 14.
+
+- Pairing a reset ring starts its next sync from the beginning. A reset on
+  the charger restarts the ring's clock, and the place the last sync
+  reached would have been ahead of everything the ring reports from then
+  on: no sync would have brought anything.
+
 ## v2026.12.250
 
 - The same app as v2026.12.249, whose release was published without its
