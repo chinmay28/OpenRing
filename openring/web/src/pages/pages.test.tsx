@@ -109,6 +109,25 @@ describe('Night', () => {
     expect(tile).toHaveTextContent('97%');
   });
 
+  it('says why a night has no blood oxygen, and where to switch it on', async () => {
+    const api = new FakeApi();
+    const last = api.list.nights[2]!;
+    api.details.set(last.id, night(last, { spo2: null, spo2_average: null }));
+    api.feats = { read_unix: 1, features: [{ id: 4, name: 'Blood oxygen (SpO2)', mode: 0, on: false }] };
+    show(api);
+    const card = (await screen.findByText(/switched off on the ring/)).closest('.card') as HTMLElement;
+    expect(within(card).getByRole('link', { name: /Measurements on the ring/ })).toHaveAttribute('href', '/ring');
+  });
+
+  it('does not guess that blood oxygen is off when the ring was never asked', async () => {
+    const api = new FakeApi();
+    const last = api.list.nights[2]!;
+    api.details.set(last.id, night(last, { spo2: null, spo2_average: null }));
+    show(api);
+    expect(await screen.findByText(/only when the measurement is switched on/)).toBeInTheDocument();
+    expect(screen.queryByText(/switched off on the ring/)).toBeNull();
+  });
+
   it('reads a score as a word', () => {
     expect([90, 75, 62, 40].map(scoreWord)).toEqual(['Optimal', 'Good', 'Fair', 'Pay attention']);
   });

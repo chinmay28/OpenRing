@@ -149,7 +149,8 @@ function NightDetail(props: {
             lines={[{ points: n.series.temperature.points, color: 'var(--warm)', label: 'Skin temperature' }]} />
         </div>
       )}
-      {n.spo2 && <OxygenCard night={n} spo2={n.spo2} />}
+      {n.spo2 ? <OxygenCard night={n} spo2={n.spo2} />
+        : n.kind !== 'nap' && n.spo2_average == null && <NoOxygen />}
       <About night={n} />
     </>
   );
@@ -276,6 +277,33 @@ function OxygenCard(props: { night: Night; spo2: Spo2 }) {
         A breathing dip is a fall of 3 points or more. Not a medical test: it can't diagnose sleep apnea,
         so if you often see frequent dips, talk to a doctor.
       </p>
+    </div>
+  );
+}
+
+/** The ring's blood-oxygen measurement among its capture features (`ringops`). */
+const SPO2_FEATURE = 4;
+
+/**
+ * A night without blood oxygen says why, as far as the last read of the
+ * ring's measurements tells (the engine's cache: this talks to no ring).
+ */
+function NoOxygen() {
+  const api = useApi();
+  const [features] = useLoad(() => api.features(), []);
+  if (features.state !== 'ready') return null;
+  const on = features.data.features.find((f) => f.id === SPO2_FEATURE)?.on;
+  return (
+    <div className="card">
+      <h2><span>Blood oxygen</span></h2>
+      <p className="sub">
+        {on === false
+          ? 'Blood oxygen is switched off on the ring, so this night has none. Switch it on and the next night will: it costs some battery.'
+          : on === true
+            ? 'The ring sent no blood oxygen for this night. It measures only during sleep, and a loose fit or a night before it was switched on leaves none.'
+            : 'The ring sent no blood oxygen for this night. It measures only during sleep, and only when the measurement is switched on.'}
+      </p>
+      <Link className="row" to="/ring"><span>Measurements on the ring</span><span>›</span></Link>
     </div>
   );
 }
