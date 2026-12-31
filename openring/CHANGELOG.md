@@ -4,6 +4,13 @@ A `## vYEAR.MONTH.N` heading here, for the version a commit on `main` builds,
 is what will release it (as in CountRoster). New work goes under
 `## Unreleased` until a release names its version.
 
+## Unreleased
+
+- A night without blood oxygen says why. The card was simply missing, with
+  nothing to say the ring measures it only when "Blood oxygen (SpO2)" is
+  on. Now the night says whether it is switched off on the ring (as last
+  read) and links to Ring, where it is switched on.
+
 ## v2026.12.251
 
 - A simpler first screen. It was one long page of six cards; now it opens
