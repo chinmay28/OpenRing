@@ -24,6 +24,8 @@ export type SleepKind = 'night' | 'nap';
 export interface Summary {
   id: number;
   kind: SleepKind;
+  /** `ring`: from the ring's records; `oura`: only Oura's export has it (`engine/src/oura`). */
+  source: 'ring' | 'oura';
   start_unix: number;
   end_unix: number;
   time_in_bed_s: number;
@@ -52,8 +54,11 @@ export interface Summary {
 /** Stage codes, one per `epoch_s` from the night's start. */
 export const DEEP = 0, LIGHT = 1, REM = 2, AWAKE = 3;
 
-/** `ring`: the ring's own hypnogram; `estimated`: staged from the night's beats, motion and temperature. */
-export type StageSource = 'ring' | 'estimated';
+/**
+ * `ring`: the ring's own hypnogram; `estimated`: staged from the night's
+ * beats, motion and temperature; `oura`: Oura's, from its export.
+ */
+export type StageSource = 'ring' | 'estimated' | 'oura';
 
 export interface Stages {
   source: StageSource;
@@ -101,7 +106,27 @@ export interface Spo2 {
   breathing: 'few' | 'some' | 'frequent';
 }
 
+/** Oura's own numbers for a night, from its export. The scores are the day's, on its longest sleep. */
+export interface OuraReference {
+  sleep_score: number | null;
+  readiness_score: number | null;
+  total_sleep_s: number | null;
+  /** 0–1. */
+  efficiency: number | null;
+  deep_s: number | null;
+  light_s: number | null;
+  rem_s: number | null;
+  awake_s: number | null;
+  hr_lowest: number | null;
+  hr_average: number | null;
+  hrv_average: number | null;
+  temperature_deviation: number | null;
+  spo2_average: number | null;
+}
+
 export interface Night extends Summary {
+  /** Oura's numbers for this night, when its export has it. */
+  oura: OuraReference | null;
   stages: Stages | null;
   scores: { sleep: Score | null; readiness: Score | null };
   spo2: Spo2 | null;
@@ -293,6 +318,11 @@ export interface Export { name: string; bytes: number }
 /** `POST /api/data/import`: the events the database gained, and how many it holds now. */
 export interface ImportReport { added: number; events: number }
 
+/** `GET /api/data/oura`: what is kept of Oura's exports. `first` and `last` are days, `YYYY-MM-DD`. */
+export interface OuraStatus { sleeps: number; days: number; first: string | null; last: string | null }
+/** `POST /api/data/oura`: what an export added, and what is kept now. */
+export interface OuraReport extends OuraStatus { added_sleeps: number; added_days: number }
+
 export interface Health { version: string; upstream_rev: string; api_level: number }
 
 export type JobState = 'idle' | 'running' | 'succeeded' | 'failed';
@@ -359,7 +389,7 @@ export interface HomeApiStatus {
 }
 
 /** The API minimum this client needs (`version::API_LEVEL`). */
-export const API_LEVEL = 14;
+export const API_LEVEL = 15;
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
@@ -378,6 +408,10 @@ export interface Api {
   exportData(): Promise<Export>;
   /** Add an export's records to the database; the file is the request's body. */
   importData(file: Blob): Promise<ImportReport>;
+  oura(): Promise<OuraStatus>;
+  /** Add Oura's account export (its zip, or one CSV file of it); the file is the request's body. */
+  importOura(file: Blob): Promise<OuraReport>;
+  clearOura(): Promise<void>;
   activity(): Promise<Activity>;
   body(): Promise<Body>;
   vo2max(): Promise<Vo2Max>;
@@ -432,6 +466,9 @@ export function httpApi(
     events: () => call('GET', '/api/events'),
     exportData: () => call('POST', '/api/data/export'),
     importData: (file) => call('POST', '/api/data/import', file),
+    oura: () => call('GET', '/api/data/oura'),
+    importOura: (file) => call('POST', '/api/data/oura', file),
+    clearOura: () => call('DELETE', '/api/data/oura'),
     activity: () => call('GET', '/api/activity'),
     body: () => call('GET', '/api/body'),
     vo2max: () => call('GET', '/api/vo2max'),

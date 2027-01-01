@@ -74,6 +74,7 @@ one tap. API:
 | `POST /api/data/redecode` | decode stored events again |
 | `POST /api/data/export`, `GET /api/data/export/{name}` | a consistent copy of the database, and its download |
 | `POST /api/data/import` | an export, as the request's body: its records added to the database |
+| `POST`/`GET`/`DELETE /api/data/oura` | Oura's account data export, as the request's body: its nights and daily scores kept beside the ring's; what is kept; forget it |
 | `GET`/`PUT`/`DELETE /api/homeapi`, `POST /api/homeapi/push` | the HomeAPI copy |
 | `POST /_engine/restore` | set the ring up from HomeAPI (shell only) |
 | `GET /_engine/status` | health and the relay's state (shell only) |

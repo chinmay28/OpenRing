@@ -6,6 +6,16 @@ is what will release it (as in CountRoster). New work goes under
 
 ## Unreleased
 
+- Use Oura's app and Open Ring side by side. Settings → "From the Oura
+  app" takes Oura's account data export (the zip, as it is) as often as
+  you like. A night Open Ring missed is filled in from it, with Oura's
+  sleep stages, heart rate and HRV, so trends and baselines have no holes;
+  a night both have stays Open Ring's and shows Oura's numbers beside it
+  ("Compared with Oura"), scores included. A newer export only adds what
+  is new, the ring's own records are never changed, and "Forget Oura's
+  data" takes it all away again. Oura's activity, stress and workouts are
+  not read yet.
+
 - A night without blood oxygen says why. The card was simply missing, with
   nothing to say the ring measures it only when "Blood oxygen (SpO2)" is
   on. Now the night says whether it is switched off on the ring (as last

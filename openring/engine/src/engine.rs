@@ -46,6 +46,8 @@ struct Inner {
     homeapi_busy: std::sync::Mutex<()>,
     /// Held while the phone's step file is read and rewritten.
     phone_steps: std::sync::Mutex<()>,
+    /// Held while Oura's kept export is read and rewritten.
+    oura_busy: std::sync::Mutex<()>,
 }
 
 /// What `/api/ring` reports.
@@ -97,6 +99,7 @@ impl Engine {
                 live: LiveHub::default(),
                 live_limits: Limits::default(),
                 phone_steps: std::sync::Mutex::new(()),
+                oura_busy: std::sync::Mutex::new(()),
                 homeapi_busy: std::sync::Mutex::new(()),
             }),
         }
@@ -508,6 +511,53 @@ impl Engine {
             ImportError::NotAnExport(_) => RingOpError::Invalid(e.to_string()),
             ImportError::Failed(e) => RingOpError::Engine(e),
         })
+    }
+
+    /// What is kept of Oura's exports (see [`crate::oura`]).
+    pub fn oura_status(&self) -> crate::oura::Status {
+        self.inner
+            .analysis
+            .oura(&self.inner.data.db_path())
+            .status()
+    }
+
+    /// Add Oura's data export at `upload` (its zip, or one CSV file of it)
+    /// to what is kept of them. The ring's records are not touched. The
+    /// upload is removed either way.
+    pub async fn import_oura(
+        &self,
+        upload: std::path::PathBuf,
+    ) -> Result<crate::oura::Report, RingOpError> {
+        use crate::oura::{self, OuraError};
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            let export = oura::read(&upload);
+            crate::import::discard(&upload);
+            let export = export.map_err(|e| match e {
+                OuraError::NotAnExport(_) => RingOpError::Invalid(e.to_string()),
+                OuraError::Failed(e) => RingOpError::Engine(e),
+            })?;
+            let _guard = inner.oura_busy.lock().unwrap_or_else(|p| p.into_inner());
+            let mut kept: oura::OuraData = inner.data.read_json(oura::FILE)?.unwrap_or_default();
+            let report = kept.merge(&export);
+            inner.data.write_json(oura::FILE, &kept)?;
+            inner.analysis.oura_changed();
+            Ok(report)
+        })
+        .await
+        .map_err(|e| RingOpError::Engine(format!("engine thread: {e}")))?
+    }
+
+    /// Forget Oura's exports: the nights only they had go, the ring's stay.
+    pub fn clear_oura(&self) -> std::io::Result<()> {
+        let _guard = self
+            .inner
+            .oura_busy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.inner.data.remove_json(crate::oura::FILE)?;
+        self.inner.analysis.oura_changed();
+        Ok(())
     }
 
     /// The export called `name`, if it is one and still there.

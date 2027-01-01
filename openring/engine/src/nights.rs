@@ -36,6 +36,7 @@ use serde_json::Value;
 
 use crate::clock::{Clock, ClockRow};
 use crate::naps::{self, Kind};
+use crate::oura::{OuraData, Reference};
 use crate::scores::Scores;
 use crate::spo2::{self as oxygen, Spo2};
 use crate::staging::{self, StageCache};
@@ -93,7 +94,8 @@ impl Series {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Stages {
     /// `ring`: the ring's own; `estimated`: upstream's stager, from the
-    /// night's beats, motion and temperature.
+    /// night's beats, motion and temperature; `oura`: Oura's, from its
+    /// export, 5 minutes at a time.
     pub source: &'static str,
     pub epoch_s: u32,
     pub codes: Vec<u8>,
@@ -130,12 +132,15 @@ pub struct Summary {
     pub id: i64,
     /// `night` or `nap` (see [`crate::naps`]).
     pub kind: Kind,
+    /// `ring`: from the ring's records; `oura`: from Oura's export, which
+    /// alone has it (see [`crate::oura`]).
+    pub source: &'static str,
     pub start_unix: i64,
     pub end_unix: i64,
     pub time_in_bed_s: i64,
     pub total_sleep_s: Option<u32>,
     pub efficiency: Option<f64>,
-    /// Where the stages come from (`ring`, `estimated`), when there are any.
+    /// Where the stages come from (`ring`, `estimated`, `oura`), when there are any.
     pub stages_source: Option<&'static str>,
     pub deep_s: Option<u32>,
     pub light_s: Option<u32>,
@@ -174,6 +179,8 @@ pub struct Night {
     pub scores: Scores,
     /// The night's blood oxygen, when it has enough readings.
     pub spo2: Option<Spo2>,
+    /// Oura's own numbers for this night, when its export has it.
+    pub oura: Option<Reference>,
     /// Under their own key: flattened, they would collide with the summary's
     /// numbers of the same name.
     pub series: NightSeries,
@@ -195,7 +202,7 @@ pub struct NightSeries {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Available {
     /// `ring` when some night has the ring's hypnogram, `estimated` when
-    /// some has estimated ones, else `pending`.
+    /// some has estimated ones, `oura` when some has Oura's, else `pending`.
     pub stages: &'static str,
     /// Nights whose stages are being estimated.
     pub estimating: usize,
@@ -275,6 +282,17 @@ impl Timeline {
         rows: &[EventRow],
         cache: &StageCache,
         utc_offset_s: &dyn Fn(i64) -> i64,
+    ) -> Timeline {
+        Timeline::build_joined(rows, cache, utc_offset_s, &OuraData::default())
+    }
+
+    /// As [`Self::build_with`], with Oura's export joined in: the nights
+    /// only it has, and its numbers for the ring's (see [`crate::oura`]).
+    pub fn build_joined(
+        rows: &[EventRow],
+        cache: &StageCache,
+        utc_offset_s: &dyn Fn(i64) -> i64,
+        oura: &OuraData,
     ) -> Timeline {
         let clock = ring_clock(rows);
         let inputs = staging::Inputs::new(rows);
@@ -378,6 +396,7 @@ impl Timeline {
                 Kind::Nap => timeline.naps.push(n),
             }
         }
+        crate::oura::join(&mut timeline.nights, &mut timeline.naps, oura, utc_offset_s);
         // Each against its own kind: a nap's heart rate, temperature and
         // length are not a night's.
         apply_baselines(&mut timeline.nights);
@@ -389,13 +408,10 @@ impl Timeline {
         );
         let all = || timeline.nights.iter().chain(&timeline.naps);
         timeline.available = Available {
-            stages: match all()
-                .filter_map(|n| n.summary.stages_source)
-                .max_by_key(|s| *s == "ring")
-            {
-                Some(source) => source,
-                None => "pending",
-            },
+            stages: ["ring", "estimated", "oura"]
+                .into_iter()
+                .find(|source| all().any(|n| n.summary.stages_source == Some(source)))
+                .unwrap_or("pending"),
             estimating: timeline.pending.len(),
             hr: all().any(|n| !n.series.hr.is_empty()),
             hrv: all().any(|n| !n.series.hrv.is_empty()),
@@ -415,7 +431,7 @@ impl Timeline {
 }
 
 impl Night {
-    fn set_stages(&mut self, stages: Stages) {
+    pub(crate) fn set_stages(&mut self, stages: Stages) {
         let s = &mut self.summary;
         s.total_sleep_s = Some(stages.total_sleep_s);
         s.efficiency = Some(stages.efficiency);
@@ -523,6 +539,7 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
         summary: Summary {
             id: start,
             kind: Kind::Night,
+            source: "ring",
             start_unix: start,
             end_unix: end,
             time_in_bed_s: end - start,
@@ -550,6 +567,7 @@ fn night(events: &[Dated], start: i64, end: i64, start_ds: i64, end_ds: i64) -> 
         stages: None,
         scores: Scores::default(),
         spo2: spo2_detail,
+        oura: None,
         series: NightSeries {
             hr,
             hrv,
@@ -689,10 +707,10 @@ fn apply_baselines(nights: &mut [Night]) {
     }
     for n in nights {
         let s = &mut n.summary;
-        s.temperature_deviation = match (s.temperature, s.baselines.temperature) {
-            (Some(t), Some(b)) => Some(round2(t - b.mean)),
-            _ => None,
-        };
+        // A night from Oura's export has Oura's deviation and no temperature.
+        if let (Some(t), Some(b)) = (s.temperature, s.baselines.temperature) {
+            s.temperature_deviation = Some(round2(t - b.mean));
+        }
     }
 }
 
@@ -875,6 +893,87 @@ mod tests {
     }
 
     /// The shape the web client is compiled against (`web/src/api.ts`).
+    /// Oura's export beside the ring's records: a night only Oura has takes
+    /// its place in the baselines and is scored as the ring's are.
+    #[test]
+    fn ouras_nights_run_through_baselines_scores_and_days() {
+        use crate::oura::{Day, Sleep};
+        let mut rows = vec![anchor()];
+        rows.extend(night_rows(86_400, 50.0, 60.0, 35.5));
+        rows.sort_by_key(|r| (r.3, r.0));
+        let phases = format!("4{}{}{}4", "2".repeat(46), "1".repeat(24), "3".repeat(24));
+        let sleep = |start: i64, day: &str| Sleep {
+            day: day.into(),
+            start,
+            end: start + 8 * 3600,
+            hr_lowest: Some(44.0),
+            hrv_average: Some(70.0),
+            phases: Some(phases.clone()),
+            ..Sleep::default()
+        };
+        let oura = OuraData {
+            // The night before the ring's first, and the ring's own.
+            sleeps: [
+                sleep(T0, "2025-12-02"),
+                sleep(T0 + 86_400 + 600, "2025-12-03"),
+            ]
+            .into_iter()
+            .map(|s| (s.start, s))
+            .collect(),
+            days: [(
+                "2025-12-03".to_string(),
+                Day {
+                    sleep_score: Some(81),
+                    ..Day::default()
+                },
+            )]
+            .into(),
+        };
+        let mut t = Timeline::build_joined(&rows, &StageCache::default(), &|_| 0, &oura);
+        assert_eq!(
+            t.nights
+                .iter()
+                .map(|n| (n.summary.id, n.summary.source))
+                .collect::<Vec<_>>(),
+            [(T0, "oura"), (T0 + 86_400, "ring")]
+        );
+        assert!(t.pending.is_empty() && t.naps.is_empty());
+        let ring = &t.nights[1].summary;
+        assert_eq!(
+            ring.baselines.hr_lowest,
+            Some(Baseline {
+                mean: 44.0,
+                nights: 1
+            }),
+            "Oura's night before it"
+        );
+        assert_eq!(
+            ring.baselines.temperature, None,
+            "Oura gives no temperature"
+        );
+        assert_eq!(t.nights[1].oura.as_ref().unwrap().sleep_score, Some(81));
+        assert_eq!(t.days.len(), 2);
+        assert_eq!(t.days[0].night_s, Some(28_200));
+        assert_eq!(t.available.stages, "ring");
+
+        crate::scores::apply(
+            &mut t.nights,
+            &crate::activity::Activity::build(&rows),
+            &|_| 0,
+        );
+        assert!(
+            t.nights[0].summary.sleep_score.is_some(),
+            "Open Ring's, from Oura's stages"
+        );
+        assert!(t.night(T0).is_some());
+
+        // Oura's nights alone: a timeline before the ring's first sync.
+        let t = Timeline::build_joined(&[], &StageCache::default(), &|_| 0, &oura);
+        assert_eq!(t.nights.len(), 2);
+        assert_eq!(t.available.stages, "oura");
+        assert!(!t.available.hrv && !t.available.hr);
+    }
+
     #[test]
     fn a_night_as_json() {
         let mut rows = vec![anchor()];
@@ -897,11 +996,13 @@ mod tests {
                 "id",
                 "kind",
                 "light_s",
+                "oura",
                 "readiness_score",
                 "rem_s",
                 "scores",
                 "series",
                 "sleep_score",
+                "source",
                 "spo2",
                 "spo2_average",
                 "stages",

@@ -7,7 +7,8 @@ import { FakeApi, T0, activity, nap, night, sleepDays, stressFixture, summary, s
 import { byDay, dayKey, kcalByDay, kindName, stepsByDay, workoutName, workoutOrigin } from './activity.tsx';
 import { temp, tempDelta } from '../units.ts';
 import { lastDays, lastSleepDays, meanOf, napStats, recentWeights, stageMix } from './trends.tsx';
-import { ESTIMATING_POLL_MS, napsAfter, stageShares } from './night.tsx';
+import { ESTIMATING_POLL_MS, compared, napsAfter, ouraScored, stageShares } from './night.tsx';
+import { exportDay, ouraAdded, ouraKept } from './oura.tsx';
 import { scoreWord } from '../components/scores.tsx';
 import { parseAccess } from './phonesteps.tsx';
 import { keepRecent } from './live.tsx';
@@ -990,5 +991,89 @@ describe('Health Connect joined with the ring', () => {
     expect(parseAccess(undefined)).toEqual({});
     expect(parseAccess('nope')).toEqual({});
     expect(parseAccess('{"weight":true}')).toEqual({ weight: true });
+  });
+});
+
+describe('Oura beside Open Ring', () => {
+  it('says what is kept and what an export added', () => {
+    expect(exportDay('2026-03-02')).toBe('2 Mar 2026');
+    expect(ouraKept({ sleeps: 0, days: 0, first: null, last: null })).toBe('Nothing from Oura yet.');
+    expect(ouraKept({ sleeps: 1412, days: 400, first: '2025-11-01', last: '2026-12-30' }))
+      .toBe('1,412 sleeps and 400 days of scores from Oura, 1 Nov 2025 to 30 Dec 2026.');
+    const kept = { sleeps: 2, days: 2, first: null, last: null };
+    expect(ouraAdded({ ...kept, added_sleeps: 0, added_days: 0 })).toMatch(/^Nothing new/);
+    expect(ouraAdded({ ...kept, added_sleeps: 2, added_days: 1 })).toBe('Added 2 sleeps and 1 days of scores.');
+  });
+
+  it('adds an export from Settings, then forgets it when asked twice', async () => {
+    const api = new FakeApi();
+    show(api, '/settings');
+    expect(await screen.findByText('Nothing from Oura yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "Forget Oura's data" })).toBeNull();
+    const file = new File(['PK'], 'oura_export.zip');
+    await userEvent.upload(screen.getByLabelText('An Oura data export'), file);
+    expect(await screen.findByText('Added 31 sleeps and 30 days of scores.')).toBeInTheDocument();
+    expect(api.ouraUploads).toEqual([file]);
+    expect(await screen.findByText(/^412 sleeps and 400 days of scores from Oura, 1 Nov 2025 to 30 Dec 2026/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: "Forget Oura's data" }));
+    expect(api.calls).not.toContain('clearOura');
+    await userEvent.click(screen.getByRole('button', { name: "Yes, forget Oura's data" }));
+    expect(await screen.findByText(/^Oura's data is forgotten/)).toBeInTheDocument();
+    expect(api.calls).toContain('clearOura');
+    expect(await screen.findByText('Nothing from Oura yet.')).toBeInTheDocument();
+  });
+
+  it('says why a file was refused', async () => {
+    const api = new FakeApi();
+    api.ouraRefuse = "that file isn't an Oura data export (no sleep or daily scores were found in it)";
+    show(api, '/settings');
+    await userEvent.upload(await screen.findByLabelText('An Oura data export'), new File(['x'], 'notes.txt'));
+    expect(await screen.findByRole('alert')).toHaveTextContent("isn't an Oura data export");
+    expect(screen.getByRole('button', { name: 'Add an Oura export' })).toBeEnabled();
+  });
+
+  const reference = {
+    sleep_score: 88, readiness_score: null, total_sleep_s: 7 * 3600, efficiency: 0.91,
+    deep_s: 4800, light_s: null, rem_s: null, awake_s: null,
+    hr_lowest: 47, hr_average: 52, hrv_average: 64.4, temperature_deviation: -0.1, spo2_average: null,
+  };
+
+  it('compares only what Oura gave', () => {
+    const n = night(summary(0), { oura: reference });
+    expect(compared(n, reference)).toEqual([
+      { label: 'Sleep score', ours: '84', oura: '88' },
+      { label: 'Asleep', ours: '7h 30m', oura: '7h 00m' },
+      { label: 'Deep', ours: '1h 30m', oura: '1h 20m' },
+      { label: 'Efficiency', ours: '94%', oura: '91%' },
+      { label: 'Lowest heart rate', ours: '48 bpm', oura: '47 bpm' },
+      { label: 'Average HRV', ours: '62 ms', oura: '64 ms' },
+    ]);
+  });
+
+  it("shows Oura's numbers beside a night the ring has too", async () => {
+    const api = new FakeApi();
+    const s = api.list.nights[api.list.nights.length - 1]!;
+    api.details.set(s.id, night(s, { oura: reference }));
+    show(api);
+    const table = await screen.findByRole('table', { name: 'This night in Open Ring and in Oura' });
+    expect(within(table).getByRole('row', { name: 'Sleep score 84 88' })).toBeInTheDocument();
+    expect(screen.queryByText(/^From your Oura export/)).toBeNull();
+  });
+
+  it("says when a night is Oura's alone", async () => {
+    const api = new FakeApi();
+    const s = { ...api.list.nights[api.list.nights.length - 1]!, source: 'oura' as const, stages_source: 'oura' as const };
+    api.list.nights[api.list.nights.length - 1] = s;
+    const detail = night(s, { oura: reference });
+    api.details.set(s.id, { ...detail, stages: { ...detail.stages!, source: 'oura' } });
+    show(api);
+    expect(await screen.findByText(/^From your Oura export/)).toHaveTextContent('Oura scored it: sleep 88.');
+    expect(ouraScored({ ...reference, readiness_score: 71 })).toBe(' Oura scored it: sleep 88, readiness 71.');
+    expect(ouraScored({ ...reference, sleep_score: null })).toBe('');
+    expect(ouraScored(null)).toBe('');
+    expect(screen.getByText('from Oura')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'This night in Open Ring and in Oura' })).toBeNull();
+    expect(screen.getByText(/The scores are still Open Ring's own/)).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { DataCard } from './data.tsx';
 import { HomeApiCard } from './homeapi.tsx';
 import { ModeCard } from './mode.tsx';
+import { OuraCard } from './oura.tsx';
 import { PhoneStepsCard } from './phonesteps.tsx';
 import { setTempUnit, tempUnit, type TempUnit } from '../units.ts';
 
@@ -49,6 +50,7 @@ export function SettingsPage() {
         </p>
       </div>
       <DataCard />
+      <OuraCard />
     </Page>
   );
 }

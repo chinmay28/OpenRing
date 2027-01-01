@@ -3,8 +3,10 @@
 //! [`Timeline::build`] reads every event, which is cheap next to a sync but
 //! not next to a page load; this keeps the last result and rebuilds only when
 //! the database's [`fingerprint`] moves (a sync stored something, a decoder
-//! upgrade re-decoded it, the phone added a clock anchor) or the
-//! [`StageCache`] gained a night.
+//! upgrade re-decoded it, the phone added a clock anchor), the
+//! [`StageCache`] gained a night, or Oura's export changed
+//! ([`Analysis::oura_changed`]). Oura's nights need no database: they are
+//! served before the ring's first sync too.
 //!
 //! [`Analysis::stage_pending`] estimates the stages of the nights the
 //! timeline lists as pending, one at a time, each published as it is done.
@@ -19,6 +21,7 @@ use crate::activity::Activity;
 use crate::events::{EventLog, RECENT};
 use crate::localtime;
 use crate::nights::{ring_clock, Timeline};
+use crate::oura::OuraData;
 use crate::profile::Profile;
 use crate::scores;
 use crate::staging::{self, StageCache};
@@ -33,6 +36,10 @@ pub struct Analysis {
     stages_generation: AtomicU64,
     /// Set while [`Self::stage_pending`] runs: one at a time.
     staging: AtomicBool,
+    /// Oura's export, loaded from beside the database on first use.
+    oura: Mutex<Option<Arc<OuraData>>>,
+    /// Moves whenever the kept export does: part of the fingerprint.
+    oura_generation: AtomicU64,
 }
 
 /// Everything computed from one state of the database.
@@ -75,22 +82,34 @@ impl Analysis {
     }
 
     fn analyzed(&self, db: &Path) -> Result<Arc<Analyzed>, String> {
-        if !db.exists() {
+        let oura = self.oura(db);
+        if !db.exists() && oura.is_empty() {
             return Ok(Arc::default());
         }
-        let print = fingerprint(db)
-            .ok()
-            .map(|p| format!("{p}#{}", self.stages_generation.load(Ordering::SeqCst)));
+        let print = match db.exists() {
+            true => fingerprint(db).ok(),
+            false => Some("none".to_string()),
+        }
+        .map(|p| {
+            format!(
+                "{p}#{}#{}",
+                self.stages_generation.load(Ordering::SeqCst),
+                self.oura_generation.load(Ordering::SeqCst)
+            )
+        });
         if let (Some(p), Some((last_print, a))) = (&print, &*self.last.lock().unwrap()) {
             if p == last_print {
                 return Ok(a.clone());
             }
         }
-        let rows = Store::open_read_only(db)
-            .and_then(|s| s.decoded_events())
-            .map_err(|e| e.to_string())?;
+        let rows = match db.exists() {
+            true => Store::open_read_only(db)
+                .and_then(|s| s.decoded_events())
+                .map_err(|e| e.to_string())?,
+            false => Vec::new(),
+        };
         let cache = self.stage_cache(db);
-        let mut timeline = Timeline::build_with(&rows, &cache, &localtime::utc_offset_s);
+        let mut timeline = Timeline::build_joined(&rows, &cache, &localtime::utc_offset_s, &oura);
         let activity = Activity::build(&rows);
         scores::apply(&mut timeline.nights, &activity, &localtime::utc_offset_s);
         let stress = stress_of(&rows, &timeline, &activity);
@@ -105,6 +124,21 @@ impl Analysis {
         // older schema) is rebuilt every time rather than served stale.
         *self.last.lock().unwrap() = print.map(|p| (p, analyzed.clone()));
         Ok(analyzed)
+    }
+
+    /// Oura's export kept beside the database at `db` (see [`crate::oura`]).
+    pub fn oura(&self, db: &Path) -> Arc<OuraData> {
+        self.oura
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| Arc::new(OuraData::load(db)))
+            .clone()
+    }
+
+    /// The kept export was written or removed: read it again.
+    pub fn oura_changed(&self) {
+        *self.oura.lock().unwrap() = None;
+        self.oura_generation.fetch_add(1, Ordering::SeqCst);
     }
 
     fn stage_cache(&self, db: &Path) -> StageCache {
@@ -135,7 +169,7 @@ impl Analysis {
 
     fn stage_pending_now(&self, db: &Path) -> Result<usize, String> {
         let timeline = self.timeline(db)?;
-        if timeline.pending.is_empty() {
+        if timeline.pending.is_empty() || !db.exists() {
             return Ok(0);
         }
         let rows = Store::open_read_only(db)
@@ -214,6 +248,44 @@ mod tests {
             .timeline(&dir.path().join("none.sqlite"))
             .unwrap();
         assert!(t.nights.is_empty());
+    }
+
+    /// Oura's export is served without a database, and as soon as it changes.
+    #[test]
+    fn ouras_nights_need_no_database_and_follow_the_kept_file() {
+        use crate::oura::{Sleep, FILE};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("o.sqlite");
+        let a = Analysis::default();
+        assert!(a.timeline(&db).unwrap().nights.is_empty());
+
+        let mut kept = OuraData::default();
+        let start = 1_764_630_000;
+        kept.sleeps.insert(
+            start,
+            Sleep {
+                start,
+                end: start + 8 * 3600,
+                ..Sleep::default()
+            },
+        );
+        std::fs::write(dir.path().join(FILE), serde_json::to_vec(&kept).unwrap()).unwrap();
+        assert!(a.timeline(&db).unwrap().nights.is_empty(), "not told yet");
+        a.oura_changed();
+        let t = a.timeline(&db).unwrap();
+        assert_eq!(t.nights[0].summary.source, "oura");
+        assert!(
+            Arc::ptr_eq(&t, &a.timeline(&db).unwrap()),
+            "kept until a change"
+        );
+        assert_eq!(a.stage_pending(&db).unwrap(), 0);
+
+        // Beside a database, too.
+        drop(Store::open(&db).unwrap());
+        assert_eq!(a.timeline(&db).unwrap().nights.len(), 1);
+        std::fs::remove_file(dir.path().join(FILE)).unwrap();
+        a.oura_changed();
+        assert!(a.timeline(&db).unwrap().nights.is_empty());
     }
 
     #[test]

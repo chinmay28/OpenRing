@@ -435,7 +435,7 @@ async fn health_names_the_build() {
         .map(String::as_str)
         .collect();
     assert_eq!(keys, ["api_level", "upstream_rev", "version"]);
-    assert_eq!(body["api_level"], 14);
+    assert_eq!(body["api_level"], 15);
     assert!(body["version"].as_str().unwrap().starts_with('v'));
 }
 
@@ -1159,4 +1159,139 @@ async fn an_export_restores_another_install() {
         .unwrap();
     let (status, _, _) = raw(&new, req).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// Oura's account export, uploaded: its nights are served beside the ring's,
+/// the same file twice adds nothing, and forgetting it takes them away.
+#[tokio::test]
+async fn ouras_export_adds_its_nights_and_is_forgotten_on_request() {
+    use std::io::Write;
+    let app = app();
+    let upload = |body: Vec<u8>| {
+        let req = Request::post("/api/data/oura")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={SECRET}"))
+            .body(Body::from(body))
+            .unwrap();
+        let router = app.router.clone();
+        async move {
+            let res = router.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    const T0: i64 = 1_764_630_000;
+    let none = json!({ "sleeps": 0, "days": 0, "first": null, "last": null });
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/data/oura", None).await;
+    assert_eq!((status, body), (StatusCode::OK, none.clone()));
+
+    let (status, body) = upload(b"not an export".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("that file isn't an Oura data export"),
+        "{body}"
+    );
+
+    // Oura's zip: a night from 23:00 UTC on 1 Dec 2025, and that day's scores.
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let phases = format!("4{}{}{}4", "2".repeat(46), "1".repeat(24), "3".repeat(24));
+    let files = [
+        (
+            "App Data/sleepmodel.csv",
+            format!(
+                "id;bedtime_start;bedtime_end;day;lowest_heart_rate;average_hrv;total_sleep_duration;efficiency;sleep_phase_5_min;heart_rate;type\n\
+                 x;2025-12-02T00:00:00+01:00;2025-12-02T08:00:00+01:00;2025-12-02;47;61;28200;98;{phases};\
+                 \"{{\"\"interval\"\": 300.0, \"\"items\"\": [null, 55.0, 48.0], \"\"timestamp\"\": \"\"2025-12-02T00:00:00+01:00\"\"}}\";long_sleep\n"
+            ),
+        ),
+        (
+            "App Data/dailysleep.csv",
+            "id;contributors;day;score\na;\"{\"\"deep_sleep\"\": 90}\";2025-12-02;84\n".to_string(),
+        ),
+        (
+            "App Data/dailyreadiness.csv",
+            "id;contributors;day;score;temperature_deviation\na;{};2025-12-02;88;-0.12\n".to_string(),
+        ),
+    ];
+    for (name, text) in &files {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+
+    let kept = json!({ "sleeps": 1, "days": 1, "first": "2025-12-02", "last": "2025-12-02" });
+    let (status, body) = upload(bytes.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut added = kept.clone();
+    added["added_sleeps"] = json!(1);
+    added["added_days"] = json!(1);
+    assert_eq!(body, added);
+    let (status, body) = upload(bytes).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (&body["added_sleeps"], &body["added_days"]),
+        (&json!(0), &json!(0))
+    );
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/data/oura", None).await;
+    assert_eq!(body, kept);
+    let left = std::fs::read_dir(app._dir.path().join("imports"))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(left, 0, "nothing of an upload stays behind");
+
+    // The night is served, before any ring was ever synced.
+    let (status, body) = call(&app, As::Page, Method::GET, "/api/nights", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let night = &body["nights"][0];
+    assert_eq!(
+        (&night["id"], &night["source"], &night["stages_source"]),
+        (&json!(T0), &json!("oura"), &json!("oura"))
+    );
+    assert_eq!(night["total_sleep_s"], 28_200);
+    assert_eq!(night["temperature_deviation"], -0.12);
+    assert_eq!(body["available"]["stages"], "oura");
+    let (status, body) = call(
+        &app,
+        As::Page,
+        Method::GET,
+        &format!("/api/nights/{T0}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["oura"],
+        json!({
+            "sleep_score": 84, "readiness_score": 88, "total_sleep_s": 28_200,
+            "efficiency": 0.98, "deep_s": null, "light_s": null, "rem_s": null, "awake_s": null,
+            "hr_lowest": 47.0, "hr_average": null, "hrv_average": 61.0,
+            "temperature_deviation": -0.12, "spo2_average": null
+        })
+    );
+    assert_eq!(body["stages"]["source"], "oura");
+    assert_eq!(
+        body["series"]["hr"]["points"],
+        json!([[T0 + 300, 55.0], [T0 + 600, 48.0]])
+    );
+    assert!(
+        body["sleep_score"].is_u64(),
+        "Open Ring's own, from Oura's stages"
+    );
+
+    // Forgotten on request, and only by the owner.
+    let req = Request::delete("/api/data/oura")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = raw(&app, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(&app, As::Page, Method::DELETE, "/api/data/oura", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/data/oura", None).await;
+    assert_eq!(body, none);
+    let (_, body) = call(&app, As::Page, Method::GET, "/api/nights", None).await;
+    assert_eq!(body["nights"], json!([]));
 }

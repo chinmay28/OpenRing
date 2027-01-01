@@ -22,6 +22,9 @@
 //! | `POST /api/data/export` | copy the database for the owner: 200 `{name, bytes}`, 404 before the first sync |
 //! | `GET /api/data/export/{name}` | that copy, as a download: 404 unless it is the current export |
 //! | `POST /api/data/import` | an export, as the body: its records added to the database. 200 `{added, events}`, 400 if it isn't one, 409 while the ring is busy, 413 over `import::MAX_BYTES` |
+//! | `POST /api/data/oura` | Oura's account data export, as the body (its zip, or one CSV file of it): its nights and daily scores kept beside the ring's records. 200 `{added_sleeps, added_days, sleeps, days, first, last}`, 400 if it isn't one, 413 over `import::MAX_BYTES` |
+//! | `GET /api/data/oura` | what is kept of them: `{sleeps, days, first, last}` |
+//! | `DELETE /api/data/oura` | forget them: 204 |
 //! | `GET /api/live/hr` | Server-Sent Events: `status`, then `beat`s; the stream stops when the last listener leaves |
 //! | `GET /api/homeapi` | the HomeAPI copy: settings (password redacted) and the last push |
 //! | `PUT /api/homeapi` | copy to a HomeAPI (`url`, `category`, `every_minutes`, `backup_key`): 200 with its version, 400 if invalid, 502 if it doesn't answer as a HomeAPI |
@@ -94,6 +97,10 @@ pub fn router(engine: Engine, gate: Gate) -> Router {
         .route("/api/data/export", post(export))
         .route("/api/data/export/{name}", get(export_file))
         .route("/api/data/import", post(import))
+        .route(
+            "/api/data/oura",
+            get(oura_status).post(import_oura).delete(clear_oura),
+        )
         .route("/api/live/hr", get(live_hr))
         .route(
             "/api/homeapi",
@@ -349,6 +356,33 @@ async fn import(State(s): State<AppState>, req: Request) -> Response {
     match s.engine.import_database(upload).await {
         Ok(report) => Json(report).into_response(),
         Err(e) => ring_op_error(e),
+    }
+}
+
+/// Oura's data export, sent as it is: to a file, then read and kept.
+async fn import_oura(State(s): State<AppState>, req: Request) -> Response {
+    let upload = match s.engine.import_upload() {
+        Ok(p) => p,
+        Err(e) => return internal(e),
+    };
+    if let Err(refused) = receive(req, &upload).await {
+        crate::import::discard(&upload);
+        return refused;
+    }
+    match s.engine.import_oura(upload).await {
+        Ok(report) => Json(report).into_response(),
+        Err(e) => ring_op_error(e),
+    }
+}
+
+async fn oura_status(State(s): State<AppState>) -> Response {
+    Json(s.engine.oura_status()).into_response()
+}
+
+async fn clear_oura(State(s): State<AppState>) -> Response {
+    match s.engine.clear_oura() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => internal(e),
     }
 }
 

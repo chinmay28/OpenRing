@@ -765,6 +765,7 @@ mod tests {
             summary: Summary {
                 id: start,
                 kind: Default::default(),
+                source: "ring",
                 start_unix: start,
                 end_unix: end,
                 time_in_bed_s: end - start,
@@ -798,6 +799,7 @@ mod tests {
             },
             scores: Scores::default(),
             spo2: None,
+            oura: None,
         }
     }
 
