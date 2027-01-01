@@ -228,6 +228,19 @@ plus `openring-linux-arm64`.
   Settings (the page uploads the file) and the first screen (the shell
   sends it with its bearer), where someone coming back to an empty app
   looks first; it needs no ring set up.
+- **Beside Oura's app.** For someone using both for a while: Oura's account
+  data export (a zip of CSV files) is uploaded in Settings, as often as
+  they like (`POST /api/data/oura`, `oura`). It is kept in its own file,
+  `oura_export.json`, never in the database: the ring's records stay the
+  source, and forgetting Oura's data is one file removed. A sleep period
+  the ring's records also have gives that night Oura's numbers to compare
+  (its scores, durations, heart rate, HRV); one they lack becomes a night
+  of its own, marked as Oura's, with Oura's hypnogram and series, so
+  baselines and trends have no holes. Every night's scores are Open
+  Ring's, so they compare night to night; Oura's own are shown as Oura's.
+  The same export twice changes nothing, and a later one replaces the
+  nights Oura analysed again. Activity, stress and workouts are not read
+  yet.
 - **Background sync.** A `SyncWorker` runs every 3 hours while the battery
   isn't low, and hourly while charging (`SyncSchedule`). It starts a short foreground
   service (type `connectedDevice`) while draining. The drain resumes at the store cursor, so a sync that gets killed

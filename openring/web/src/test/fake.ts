@@ -1,5 +1,5 @@
 /** An in-memory engine for page tests: fixtures plus a record of calls. */
-import type { Activity, Api, SleepDay, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, ImportReport, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
+import type { Activity, Api, SleepDay, Body, Stress, StressDay, StressState, Vo2Max, Beat, EventLog, Features, Export, ImportReport, OuraReport, OuraStatus, HomeApiConfig, HomeApiStatus, LiveStatus, Night, NightList, RingSummary, Summary, SyncStatus } from '../api.ts';
 import { ApiError } from '../api.ts';
 
 /** 1 Dec 2025, 23:00 UTC. */
@@ -9,7 +9,7 @@ const DAY = 86_400;
 export function summary(i: number, over: Partial<Summary> = {}): Summary {
   const start = T0 + i * DAY;
   return {
-    id: start, kind: 'night', start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
+    id: start, kind: 'night', source: 'ring', start_unix: start, end_unix: start + 8 * 3600, time_in_bed_s: 8 * 3600,
     total_sleep_s: 7 * 3600 + 30 * 60, efficiency: 0.94,
     stages_source: 'ring', deep_s: 5400, light_s: 13_500, rem_s: 7 * 3600 + 30 * 60 - 5400 - 13_500, awake_s: 1800,
     sleep_score: 84, readiness_score: 79,
@@ -61,6 +61,7 @@ export function night(s: Summary, over: Partial<Night> = {}): Night {
   const codes = [...Array(120).fill(1), ...Array(240).fill(0), ...Array(240).fill(2), ...Array(360).fill(1)];
   return {
     ...s,
+    oura: null,
     stages: {
       source: 'ring', epoch_s: 30, codes, total_sleep_s: 28_800, deep_s: 7200, light_s: 14_400,
       rem_s: 7200, awake_s: 0, onset_latency_s: 0, wake_count: 0, efficiency: 1,
@@ -158,7 +159,7 @@ export class FakeApi implements Api {
   ringState: RingSummary = ring();
   syncs: SyncStatus[] = [];
   calls: string[] = [];
-  apiLevel = 14;
+  apiLevel = 15;
   log: EventLog = { total: 0, kinds: [], recent: [] };
   home: HomeApiStatus = { configured: false, url: null, category: null, every_minutes: null, backup_key: false,
     last_attempt_unix: null, last_success_unix: null, last_error: null, last_report: null };
@@ -192,6 +193,23 @@ export class FakeApi implements Api {
     this.imported.push(file);
     if (this.importRefuse) throw new ApiError(400, this.importRefuse);
     return this.importReport;
+  }
+  ouraKept: OuraStatus = { sleeps: 0, days: 0, first: null, last: null };
+  ouraUploads: Blob[] = [];
+  ouraRefuse: string | null = null;
+  ouraReport: OuraReport = { added_sleeps: 31, added_days: 30, sleeps: 412, days: 400, first: '2025-11-01', last: '2026-12-30' };
+  async oura() { this.calls.push('oura'); return this.ouraKept; }
+  async importOura(file: Blob) {
+    this.calls.push('importOura');
+    this.ouraUploads.push(file);
+    if (this.ouraRefuse) throw new ApiError(400, this.ouraRefuse);
+    const { added_sleeps: _s, added_days: _d, ...kept } = this.ouraReport;
+    this.ouraKept = kept;
+    return this.ouraReport;
+  }
+  async clearOura() {
+    this.calls.push('clearOura');
+    this.ouraKept = { sleeps: 0, days: 0, first: null, last: null };
   }
   act: Activity = activity();
   async activity() { this.calls.push('activity'); return this.act; }

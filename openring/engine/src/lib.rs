@@ -11,6 +11,7 @@
 //! - [`sync`]: one drain into `oura-store`; [`jobs`]: one at a time, with status
 //! - [`data`]: the data directory (database, ring, key; [`seal`]ed on the phone); [`export`]: a copy of the database to take away
 //! - [`clock`], [`nights`], [`naps`], [`events`], [`analysis`]: the ring's events as dated nights, naps and a log
+//! - [`oura`]: Oura's own numbers, from its account export, joined to the nights
 //! - [`live`]: live heart rate, one stream shared by every listener
 //! - [`engine`]: all of it composed; [`api`] and [`gate`]: HTTP over it; [`web`]: the client
 //! - [`launcher`]: the contract with the process that starts the engine; [`token`]: the desktop server's
@@ -35,6 +36,7 @@ pub mod live;
 pub mod localtime;
 pub mod naps;
 pub mod nights;
+pub mod oura;
 pub mod pair;
 pub mod profile;
 pub mod relay;

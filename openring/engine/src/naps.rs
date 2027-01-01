@@ -132,6 +132,7 @@ mod tests {
         Summary {
             id: start,
             kind: kind(start, end, &utc),
+            source: "ring",
             start_unix: start,
             end_unix: end,
             time_in_bed_s: end - start,

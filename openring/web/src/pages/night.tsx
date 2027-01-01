@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { Night, NightList, Spo2, Stages, Summary } from '../api.ts';
+import type { Night, NightList, OuraReference, Spo2, StageSource, Stages, Summary } from '../api.ts';
 import { Page, Pending, useApi, useLoad } from '../app.tsx';
 import { SCORES_NOTE, ScoreCard } from '../components/scores.tsx';
 import { Hypnogram, STAGE_COLOR, STAGE_NAME, TimeChart } from '../components/charts.tsx';
@@ -118,13 +118,20 @@ function NightDetail(props: {
         <div className="sub">
           {n.total_sleep_s != null ? `asleep · ${duration(n.time_in_bed_s)} in bed` : 'in bed'} · {clock(n.start_unix)} – {clock(n.end_unix)}
         </div>
+        {n.source === 'oura' && (
+          <p className="note">
+            From your Oura export: the ring's own records don't have this {what}.
+            {ouraScored(n.oura)}
+          </p>
+        )}
       </div>
       <Scores night={n} />
+      {n.source === 'ring' && n.oura && <OuraCompare night={n} oura={n.oura} />}
       <NapsCard naps={props.naps ?? []} title="Naps that day" />
       <div className="card">
         <h2>
           <span>Sleep stages</span>
-          {n.stages && <span className="tag">{n.stages.source === 'ring' ? 'from the ring' : 'estimated'}</span>}
+          {n.stages && <span className="tag">{STAGE_ORIGIN[n.stages.source]}</span>}
         </h2>
         {n.stages ? <StagesCard night={n} /> : <NoStages estimating={props.estimating} what={what} />}
       </div>
@@ -153,6 +160,67 @@ function NightDetail(props: {
         : n.kind !== 'nap' && n.spo2_average == null && <NoOxygen />}
       <About night={n} />
     </>
+  );
+}
+
+const STAGE_ORIGIN: Record<StageSource, string> = {
+  ring: 'from the ring', estimated: 'estimated', oura: 'from Oura',
+};
+
+/** Oura's own scores for a night only its export has, said in a line. */
+export function ouraScored(o: OuraReference | null): string {
+  const parts = [
+    o?.sleep_score != null ? `sleep ${o.sleep_score}` : null,
+    o?.readiness_score != null ? `readiness ${o.readiness_score}` : null,
+  ].filter((p) => p != null);
+  return parts.length ? ` Oura scored it: ${parts.join(', ')}.` : '';
+}
+
+/** One line of a night's comparison: Open Ring's number, and Oura's for the same night. */
+export interface Compared { label: string; ours: string; oura: string }
+
+/**
+ * A night both have, number by number: only what Oura's export gives. The
+ * temperature is left out: each is against its own baseline.
+ */
+export function compared(n: Night, o: OuraReference): Compared[] {
+  const rows: [string, number | null, number | null, (v: number | null) => string][] = [
+    ['Sleep score', n.sleep_score, o.sleep_score, (v) => num(v)],
+    ['Readiness score', n.readiness_score, o.readiness_score, (v) => num(v)],
+    ['Asleep', n.total_sleep_s, o.total_sleep_s, duration],
+    ['Deep', n.deep_s, o.deep_s, duration],
+    ['REM', n.rem_s, o.rem_s, duration],
+    ['Light', n.light_s, o.light_s, duration],
+    ['Awake', n.awake_s, o.awake_s, duration],
+    ['Efficiency', n.efficiency, o.efficiency, percent],
+    ['Lowest heart rate', n.hr_lowest, o.hr_lowest, (v) => (v == null ? '—' : `${num(v)} bpm`)],
+    ['Average HRV', n.hrv_average, o.hrv_average, (v) => (v == null ? '—' : `${num(v)} ms`)],
+    ['Blood oxygen', n.spo2_average, o.spo2_average, (v) => (v == null ? '—' : `${num(v, 1)}%`)],
+  ];
+  return rows.filter(([, , theirs]) => theirs != null)
+    .map(([label, ours, theirs, show]) => ({ label, ours: show(ours), oura: show(theirs) }));
+}
+
+/** Oura's numbers for a night the ring's records have too, beside Open Ring's. */
+function OuraCompare(props: { night: Night; oura: OuraReference }) {
+  const rows = compared(props.night, props.oura);
+  if (rows.length === 0) return null;
+  return (
+    <details className="card compare">
+      <summary><span>Compared with Oura</span><span className="tag">from your export</span></summary>
+      <table aria-label="This night in Open Ring and in Oura">
+        <thead><tr><th /><th scope="col">Open Ring</th><th scope="col">Oura</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}><th scope="row">{r.label}</th><td>{r.ours}</td><td>{r.oura}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="note">
+        The same night, worked out twice from the same ring: Open Ring's from the records it read,
+        Oura's by its own models. Small differences are expected.
+      </p>
+    </details>
   );
 }
 
@@ -185,6 +253,9 @@ function About(props: { night: Night }) {
   }
   if (n.stages?.source === 'estimated') {
     parts.push(`Sleep stages are estimated by Open Ring from the ${n.kind === 'nap' ? "nap's" : "night's"} heart beats, motion and temperature (upstream's sleep stager), not measured as in a sleep lab.`);
+  }
+  if (n.source === 'oura') {
+    parts.push(`This ${n.kind === 'nap' ? 'nap' : 'night'} comes from your Oura export${n.stages?.source === 'oura' ? ', its sleep stages in 5-minute steps' : ''}. The scores are still Open Ring's own, worked out from Oura's measurements.`);
   }
   if (n.scores.sleep || n.scores.readiness) parts.push(SCORES_NOTE);
   return parts.length ? <p className="note">{parts.join(' ')}</p> : null;

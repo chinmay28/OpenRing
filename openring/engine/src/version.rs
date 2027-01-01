@@ -39,4 +39,7 @@ pub const UPSTREAM_REV: &str = match option_env!("OPENRING_UPSTREAM_REV") {
 ///    `kind` in summaries; `/api/nights/{id}` serves a nap too).
 /// 13: an export brought back (`POST /api/data/import`).
 /// 14: the first screen's factory reset (`POST /_engine/factory-reset`).
-pub const API_LEVEL: u32 = 14;
+/// 15: Oura's account export beside the ring's records (`/api/data/oura`):
+///    `source` in summaries (`ring`, `oura`), `oura` in a night (Oura's own
+///    numbers for it), `stages.source` and `available.stages` `oura`.
+pub const API_LEVEL: u32 = 15;
