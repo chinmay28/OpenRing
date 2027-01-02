@@ -3,7 +3,7 @@
 # upstream crates are path dependencies here and are never edited.
 [workspace]
 resolver = "2"
-members = ["engine"]
+members = ["engine", "whoop-protocol"]
 
 [workspace.package]
 edition = "2021"

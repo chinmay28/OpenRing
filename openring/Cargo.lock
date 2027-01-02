@@ -2203,6 +2203,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "whoop-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

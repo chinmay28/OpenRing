@@ -59,7 +59,7 @@ In a fresh clone: `git config format.signOff true`.
 ## Commands (run in `openring/`)
 
 ```bash
-cargo test                       # engine: unit, API contract, end-to-end launcher
+cargo test                       # engine: unit, API contract, end-to-end launcher; whoop-protocol
 cargo test --features ble        # also builds `openring` (btleplug; needs libdbus-1-dev on Linux)
 cargo clippy --all-targets --features ble -- -D warnings
 cargo fmt
@@ -84,6 +84,15 @@ Artwork (Go, standard library only):
 go run -C icons . -root ..     # regenerate every derived image from art/
 (cd icons && go test ./...)    # fails if a committed image is stale
 ```
+
+## The WHOOP protocol (`whoop-protocol/`)
+
+A second workspace member: the WHOOP strap's BLE protocol (4.0 and 5.0 / MG)
+as bytes, pure and with no dependencies; `whoop-protocol/README.md` has its
+contract, how sure each part is, and its sources. Not yet used by the engine.
+Hold to its three rules: a history chunk is stored before it is acknowledged
+(`Chunk::stored` is the only way to an `Ack`), `command` stays an allow-list
+with no bare-opcode builder, and a packet that isn't understood is kept whole.
 
 ## The engine (`engine/`)
 
